@@ -237,6 +237,23 @@ function paverTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** A soft round pool of lamplight (bright middle, fading out), for the ground under a lamp. */
+function lightPool(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const c = canvas.getContext('2d') as CanvasRenderingContext2D;
+  const gradient = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = gradient;
+  c.fillRect(0, 0, 128, 128);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 /** OpenStreetMap way 343629936, GEAR's main block: its corners (lat, lng), going round. */
 const GEAR_OUTLINE: readonly (readonly [number, number])[] = [
   [12.9170976, 77.6969778], // 0 south-west
@@ -249,6 +266,14 @@ const GEAR_OUTLINE: readonly (readonly [number, number])[] = [
   [12.9178173, 77.6971169], // 7 north-west
 ];
 const GEAR_NAME = /gear innovative/i;
+/**
+ * The campus's main gate on Gear School Road: the gap in the compound wall where the school drive
+ * comes in (its two ends, lat/lng, from the wall as the map has it).
+ */
+const GEAR_GATE: readonly (readonly [number, number])[] = [
+  [12.9179918, 77.697835],
+  [12.9179522, 77.6978719],
+];
 /** Entrance 1 and the arch: this far back from the road corner, metres (middle of the arch). */
 const GEAR_ARCH_FROM_CORNER = 17;
 
@@ -261,6 +286,8 @@ interface GearPlan {
   hall: Front;
   hallU: number;
   hallV: number;
+  /** The main gate's gap in the compound wall (o = out towards the road). */
+  gate: Front;
 }
 
 function gearPlan(origin: { lat: number; lng: number }, terrain: TerrainGrid): GearPlan {
@@ -287,7 +314,9 @@ function gearPlan(origin: { lat: number; lng: number }, terrain: TerrainGrid): G
   const hallV = Math.min(hall.local(pts[3][0], pts[3][1]).o, hall.local(pts[4][0], pts[4][1]).o);
   let base = Infinity;
   for (const [x, z] of pts) base = Math.min(base, heightAt(terrain, x, z));
-  return { ring: pts.flat(), base, front, hall, hallU: hall.length / 2, hallV };
+  const [ga, gb] = GEAR_GATE.map(([lat, lng]) => projector.toLocal(lat, lng));
+  const gate = new Front(ga[0], ga[1], gb[0], gb[1], outward(ga, gb));
+  return { ring: pts.flat(), base, front, hall, hallU: hall.length / 2, hallV, gate };
 }
 
 /** Is this door GEAR's, on this very block (not a namesake far away)? */
@@ -295,9 +324,6 @@ function isGear(door: Door, plan: GearPlan): boolean {
   const [ax, az, bx, bz] = plan.front.ends;
   return GEAR_NAME.test(door.name ?? '') && Math.hypot(door.x - (ax + bx) / 2, door.z - (az + bz) / 2) < 120;
 }
-
-/** A landmark building's own floor count (its door keeps only the floors above the door's ground). */
-const landmarkFloors = new Map<number, number>();
 
 /**
  * Puts a landmark's walk-in door where the real main entrance is (GEAR: entrance 1, under the
@@ -328,11 +354,9 @@ export function placeLandmarkDoors(doors: Door[], origin: { lat: number; lng: nu
   }
   const room = fitRoom(ring, x, z, nx, nz, minU, maxU, depth);
   const wall = front.ends.map((v) => Math.round(v * 100) / 100) as [number, number, number, number];
-  // The building's floors count from its lowest ground; the inside has those above the door.
-  const floors = landmarkFloors.get(door.id) ?? door.floors;
-  landmarkFloors.set(door.id, floors);
+  // The inside has the floors above the door's own ground.
   const y = heightAt(terrain, x, z);
-  const floorsHere = Math.max(1, Math.round((door.top - y) / ((door.top - plan.base) / floors)));
+  const floorsHere = Math.max(1, Math.round((door.top - y) / door.storey));
   Object.assign(door, { x, z, y, face: front.face, w: maxU - minU, d: depth, ...room, wall, floors: floorsHere });
 }
 
@@ -350,6 +374,8 @@ export class Landmarks {
   /** Glass that reflects the sky (gets the city reflections), and what glows at night. */
   private readonly shiny: THREE.MeshStandardMaterial[] = [];
   private readonly glow: { material: THREE.MeshStandardMaterial; colour: THREE.Color }[] = [];
+  /** Pools of lamplight on the ground, shown at night. */
+  private readonly pools: THREE.MeshBasicMaterial[] = [];
 
   constructor(doors: Door[], origin: { lat: number; lng: number }, terrain: TerrainGrid, pitches: { ring: number[] }[] = []) {
     const gear = doors.find((door) => GEAR_NAME.test(door.name ?? ''));
@@ -382,6 +408,10 @@ export class Landmarks {
   /** 0 = day … 1 = night: lit rooms behind the glass. */
   setNight(night: number): void {
     for (const { material, colour } of this.glow) material.emissive.copy(colour).multiplyScalar(night);
+    for (const pool of this.pools) {
+      pool.opacity = 0.6 * night;
+      pool.visible = night > 0.02;
+    }
   }
 
   private glass(options: THREE.MeshStandardMaterialParameters, night?: string): THREE.MeshStandardMaterial {
@@ -427,7 +457,7 @@ export class Landmarks {
     const L = front.length;
     if (L < 20) return;
     const top = door.top;
-    const floors = Math.max(1, landmarkFloors.get(door.id) ?? door.floors);
+    const floors = Math.max(1, Math.round((top - base) / door.storey));
     const storey = (top - base) / floors;
     const groundAt = (f: Front, s: number, o: number): number => {
       const p = f.at(s, 0, o);
@@ -642,6 +672,131 @@ export class Landmarks {
     const pavingMaterial = new THREE.MeshLambertMaterial({ map: pavers, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.disposables.push(pavers);
     this.mesh(paving, pavingMaterial, false);
+
+    // Benches facing the school and lamp posts along the forecourt; at night the lamps light up
+    // and throw a pool of light on the paving.
+    const lamps = new Parts();
+    const lampSpots: number[][] = [];
+    const reachAt = (sv: number): number => reach[Math.max(0, Math.min(reach.length - 1, Math.round(sv - sFrom)))];
+    const wood = [rgb('#7a5233'), rgb('#6c4a2e'), rgb('#82593a')];
+    const concrete = rgb('#b9b4aa');
+    for (const sv of [sA - 11, sA - 17, -L / 2 + 6, -L / 2 + 12, sA + 6.5]) {
+      const ov = 7.5;
+      if (sv < -L / 2 + 2 || sv > towerS - 1.5 || reachAt(sv) < ov + 2 || reachAt(sv - 1) < ov + 2 || reachAt(sv + 1) < ov + 2) continue;
+      const g = groundAt(front, sv, ov);
+      for (const leg of [-0.7, 0.7]) front.box(solid, sv + leg - 0.06, g - 0.1, ov - 0.22, sv + leg + 0.06, g + 0.42, ov + 0.22, concrete);
+      for (let k = 0; k < 3; k++) front.box(solid, sv - 0.9, g + 0.42, ov - 0.22 + k * 0.155, sv + 0.9, g + 0.47, ov - 0.09 + k * 0.155, wood[k]);
+      for (const post of [-0.7, 0.7]) front.box(solid, sv + post - 0.04, g + 0.42, ov + 0.2, sv + post + 0.04, g + 0.92, ov + 0.26, concrete);
+      for (let k = 0; k < 2; k++) front.box(solid, sv - 0.9, g + 0.6 + k * 0.17, ov + 0.24, sv + 0.9, g + 0.72 + k * 0.17, ov + 0.29, wood[(k + 1) % 3]);
+      front.solid(this.solids, sv - 0.9, g - 0.1, ov - 0.22, sv + 0.9, g + 0.47, ov + 0.29);
+    }
+    for (const sv of [sA - 7, sA + 7, sA - 22, -L / 2 + 3]) {
+      const ov = 6;
+      if (sv < -L / 2 + 1 || sv > towerS - 1 || reachAt(sv) < ov + 1) continue;
+      const g = groundAt(front, sv, ov);
+      front.box(solid, sv - 0.18, g - 0.2, ov - 0.18, sv + 0.18, g + 0.35, ov + 0.18, rim);
+      front.column(solid, sv, ov, 0.07, g + 0.35, g + 4.1, rim);
+      front.box(solid, sv - 0.24, g + 4.1, ov - 0.24, sv + 0.24, g + 4.18, ov + 0.24, rim);
+      front.box(lamps, sv - 0.2, g + 4.18, ov - 0.2, sv + 0.2, g + 4.62, ov + 0.2, rgb('#f2ead8'));
+      front.box(solid, sv - 0.26, g + 4.62, ov - 0.26, sv + 0.26, g + 4.7, ov + 0.26, rim);
+      front.solid(this.solids, sv - 0.12, g - 0.2, ov - 0.12, sv + 0.12, g + 4.2, ov + 0.12);
+      lampSpots.push(front.at(sv, g, ov));
+    }
+
+    // ---------- The main gate on Gear School Road: tall pillars with lamps, the school's name on a
+    // terracotta beam across the top, steel gates swung open, a security cabin and a boom barrier.
+    const gate = plan.gate;
+    const Lg = gate.length;
+    if (Lg > 3 && Lg < 12) {
+      const gy = groundAt(gate, 0, 0);
+      const px = Lg / 2 + 0.45;
+      for (const side of [-1, 1]) {
+        const sv = side * px;
+        const g = Math.min(groundAt(gate, sv, 0.6), groundAt(gate, sv, -0.6));
+        gate.box(solid, sv - 0.55, g - 0.4, -0.55, sv + 0.55, gy + 0.55, 0.55, rgb('#9d988f'));
+        gate.box(solid, sv - 0.42, gy + 0.55, -0.42, sv + 0.42, gy + 5.4, 0.42, cream);
+        for (const y of [gy + 1.4, gy + 3.2]) gate.box(solid, sv - 0.45, y, -0.45, sv + 0.45, y + 0.16, 0.45, terracotta);
+        gate.box(solid, sv - 0.52, gy + 5.4, -0.52, sv + 0.52, gy + 5.62, 0.52, white);
+        gate.column(solid, sv, 0, 0.05, gy + 5.62, gy + 5.85, rim);
+        // A glass globe lamp on top.
+        const rows = 5;
+        const cols = 10;
+        const globe = (i: number, k: number): number[] => {
+          const lat = -Math.PI / 2 + (i / rows) * Math.PI;
+          const lon = (k / cols) * Math.PI * 2;
+          return gate.at(sv + Math.cos(lat) * Math.cos(lon) * 0.26, gy + 6.1 + Math.sin(lat) * 0.26, Math.cos(lat) * Math.sin(lon) * 0.26);
+        };
+        for (let i = 0; i < rows; i++) for (let k = 0; k < cols; k++) lamps.quad(globe(i, k), globe(i, k + 1), globe(i + 1, k + 1), globe(i + 1, k), rgb('#f4efe2'));
+        gate.solid(this.solids, sv - 0.55, g - 0.4, -0.55, sv + 0.55, gy + 5.62, 0.55);
+        lampSpots.push(gate.at(sv, gy, 1.2));
+        // The gate leaf on this side, swung open into the campus against the wall's line.
+        const sl = side * (Lg / 2 - 0.08);
+        const leaf = Lg / 2 - 0.1;
+        for (const y of [g + 0.12, g + 1.05, g + 1.95]) gate.box(solid, sl - 0.03, y, -leaf, sl + 0.03, y + 0.06, -0.05, rail);
+        for (let o = -leaf; o <= -0.05; o += 0.13) gate.box(solid, sl - 0.015, g + 0.12, o - 0.015, sl + 0.015, g + 2.2, o + 0.015, rail);
+        gate.solid(this.solids, sl - 0.05, g, -leaf, sl + 0.05, g + 2.2, -0.05);
+      }
+      // The beam across the top with the name on both faces.
+      gate.box(solid, -px - 0.3, gy + 4.35, -0.3, px + 0.3, gy + 5.35, 0.3, terracotta);
+      gate.box(solid, -px - 0.35, gy + 5.35, -0.35, px + 0.35, gy + 5.45, 0.35, white);
+      const boardW = Math.min(2 * px - 0.2, 7.5);
+      this.board(texture, boardW, gate.at(0, gy + 4.85, 0.32), gate.face);
+      this.board(texture, boardW, gate.at(0, gy + 4.85, -0.32), gate.face + Math.PI);
+      // The security cabin just inside, by the right pillar: windows on two sides, a door, a
+      // flat roof with an overhang.
+      const c0 = px + 0.9;
+      const c1 = px + 3.1;
+      const o0 = -3.1;
+      const o1 = -0.9;
+      const gc = groundAt(gate, (c0 + c1) / 2, (o0 + o1) / 2);
+      gate.box(solid, c0, gc - 0.3, o0, c1, gc + 2.55, o1, cream);
+      gate.box(solid, c0 - 0.02, gc + 1.0, o0 + 0.3, c0, gc + 2.05, o1 - 0.3, white);
+      gate.box(windows, c0 - 0.05, gc + 1.08, o0 + 0.38, c0 - 0.02, gc + 1.97, o1 - 0.38, darkGlass);
+      gate.box(solid, c0 + 0.3, gc + 1.0, o1, c1 - 0.3, gc + 2.05, o1 + 0.02, white);
+      gate.box(windows, c0 + 0.38, gc + 1.08, o1 + 0.02, c1 - 0.38, gc + 1.97, o1 + 0.05, darkGlass);
+      gate.box(solid, c0 + 0.5, gc - 0.05, o0 - 0.04, c0 + 1.4, gc + 2.1, o0, rgb('#5b3f2a'));
+      gate.box(solid, c0 - 0.35, gc + 2.55, o0 - 0.35, c1 + 0.35, gc + 2.75, o1 + 0.35, white);
+      gate.solid(this.solids, c0, gc - 0.3, o0, c1, gc + 2.75, o1);
+      lampSpots.push(gate.at(c0 - 0.6, gc, (o0 + o1) / 2));
+      // The boom barrier inside the left pillar, raised (the gate is open in the day).
+      const bs = -px + 0.1;
+      const bo = -1.2;
+      const gb = groundAt(gate, bs, bo);
+      gate.box(solid, bs - 0.22, gb - 0.2, bo - 0.22, bs + 0.22, gb + 1.0, bo + 0.22, rgb('#d9a520'));
+      for (let k = 0; k < 8; k++) gate.box(solid, bs - 0.05, gb + 1.0 + k * 0.5, bo - 0.05, bs + 0.05, gb + 1.5 + k * 0.5, bo + 0.05, k % 2 ? rgb('#f2f2ee') : rgb('#c0322b'));
+      gate.solid(this.solids, bs - 0.22, gb - 0.2, bo - 0.22, bs + 0.22, gb + 1.0, bo + 0.22);
+    }
+
+    if (lampSpots.length) {
+      const lampMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 });
+      this.glow.push({ material: lampMaterial, colour: new THREE.Color('#ffd9a0').multiplyScalar(2.2) });
+      this.mesh(lamps, lampMaterial, false);
+      const poolTexture = lightPool();
+      const poolMaterial = new THREE.MeshBasicMaterial({ map: poolTexture, side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: '#ffcf8a', opacity: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      poolMaterial.visible = false;
+      this.pools.push(poolMaterial);
+      const pools = new Parts();
+      const size = 4.5;
+      for (const [x, , z] of lampSpots) {
+        const n = 6;
+        const corner = (i: number, k: number): number[] => {
+          const px = x - size + (2 * size * i) / n;
+          const pz = z - size + (2 * size * k) / n;
+          return [px, heightAt(terrain, px, pz) + 0.09, pz];
+        };
+        for (let i = 0; i < n; i++) {
+          for (let k = 0; k < n; k++) {
+            pools.quad(corner(i, k), corner(i + 1, k), corner(i + 1, k + 1), corner(i, k + 1), white);
+            const u = (v: number): number => v / n;
+            pools.uv.push(u(i), u(k), u(i + 1), u(k), u(i + 1), u(k + 1), u(i), u(k), u(i + 1), u(k + 1), u(i), u(k + 1));
+          }
+        }
+      }
+      const poolMesh = new THREE.Mesh(pools.geometry(), poolMaterial);
+      poolMesh.renderOrder = 3;
+      this.group.add(poolMesh);
+      this.disposables.push(poolMesh.geometry, poolMaterial, poolTexture);
+    }
 
     // ---------- Entrance 2: the open hall facing Kumari, stairs up under a big blue dome.
     const U = plan.hallU;

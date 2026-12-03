@@ -33,6 +33,20 @@ describe('addFloorsForSlope', () => {
     expect([gentle.floors, gentle.h]).toEqual([4, 12]);
   });
 
+  it('leaves factories, sheds, malls and temples cut into the slope', () => {
+    for (const kind of ['industrial', 'shed', 'retail', 'religious'] as const) {
+      const building = { ...block(-10, 10), kind };
+      addFloorsForSlope(building, ground(3.2));
+      expect([building.floors, building.h]).toEqual([4, 12]);
+    }
+  });
+
+  it('adds at most half as many floors again', () => {
+    const house = { ...block(-10, 10), kind: 'house' as const, h: 6, floors: 2 }; // 6.4 m slope = 2 storeys
+    addFloorsForSlope(house, ground(3.2));
+    expect([house.floors, house.h]).toEqual([3, 9]);
+  });
+
   it('never changes a floating part (carports, upper parts)', () => {
     const part = { ...block(-10, 10), minH: 3 };
     addFloorsForSlope(part, ground(3.2));

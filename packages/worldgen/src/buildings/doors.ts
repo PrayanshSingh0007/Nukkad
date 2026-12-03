@@ -26,7 +26,10 @@ export interface Door {
   /** Building width along the door wall and depth behind it, metres. */
   w: number;
   d: number;
+  /** Floors above the door's own ground (on a slope the building has more on its low side). */
   floors: number;
+  /** Floor to floor, metres. */
+  storey: number;
   /** Real name from the map, if the building is a named place. */
   name?: string;
   /** What the place is (pharmacy, salon, bakery…), if the building is one: its inside follows it. */
@@ -219,16 +222,19 @@ export function findDoors(pack: AreaPack, terrain: TerrainGrid): Door[] {
     let ground = Infinity;
     for (let i = 0; i < ring.length; i += 2) ground = Math.min(ground, heightAt(terrain, ring[i], ring[i + 1]));
     const room = fitRoom(ring, door.x, door.z, door.nx, door.nz, minU, maxU, depth);
+    const doorY = heightAt(terrain, door.x, door.z);
+    const storey = building.h / Math.max(1, building.floors);
     doors.push({
       id: building.id,
       x: door.x,
       z: door.z,
-      y: heightAt(terrain, door.x, door.z),
+      y: doorY,
       face: Math.atan2(door.nx, door.nz),
       kind,
       w: maxU - minU,
       d: depth,
-      floors: building.floors,
+      floors: Math.max(1, Math.round((ground + building.h - doorY) / storey)),
+      storey,
       ...(name ? { name } : {}),
       ...(placeKind ? { place: placeKind } : {}),
       wide,

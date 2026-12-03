@@ -27,6 +27,12 @@ The owner can no longer use the model that did most of this work, so this sectio
 4. **Speed feel extras** the owner would like: skid marks, tyre smoke, real motion blur.
 5. **Roads:** lane markings on flyover decks; smoother junctions.
 
+## Buildings on slopes keep their full height (2026-12-03)
+
+- Every building stands on the lowest ground under it, so on a slope its uphill side was buried (B-034). Now homes, flats, offices, schools and civic buildings get the storeys the slope uncovers added at the bottom (`addFloorsForSlope`, at most half as many again), like real hillside buildings; factories, sheds, malls and temples stay cut into the slope.
+- `Door.floors` counts the floors above the door's own ground and `Door.storey` is the floor-to-floor height, so the walk-in insides fit on any slope.
+- Tests: `packages/worldgen/src/buildings/slope.test.ts`.
+
 ## Street dogs (2026-11-23)
 
 - **`StreetDogs`** (`world/streetDogs.ts`, made in `WorldView` next to the pigeons): Indian street (pariah) dogs at about half the bus stops (beside the shelter, not in it), half the food carts (between the cart and its shopfront) and 30 % of benches (behind them). 1–2 per spot. Coats: tan, fawn, ginger, brown, black, cream, grey-brown, each a little different; about half have creamy chest, socks, muzzle and tail tip.
@@ -54,6 +60,11 @@ The owner can no longer use the model that did most of this work, so this sectio
     - Concrete planters with clipped shrubs either side of entrance 1 and along the front; the entrance doors have stiles, a transom and steel handles.
     - Roof water tanks (and the washing by them) that stood on the block's roof over the open hall are left out.
     - Checked in game by day and night: from the road, the drive, the forecourt; walked in through entrance 1 (lift and roof stairs inside) and up the porch stairs.
+  - **More detail (2026-12-03):**
+    - **The main gate on Gear School Road**, in the gap of the compound wall where the school drive comes in (`GEAR_GATE`, the gap's two ends): tall cream pillars with terracotta bands, white caps and glass globe lamps, a terracotta beam across the top with the school's name on both faces, steel gate leaves swung open inside, a security cabin (windows on two sides, a door, an overhanging roof) and a raised red-and-white boom barrier. Pillars, leaves, cabin and barrier are solid.
+    - **Forecourt furniture**: benches (concrete legs, wooden slats) facing the school where there is room, and lamp posts with lanterns either side of the approach to entrance 1.
+    - **At night** the lanterns and globes light up and throw warm pools of light on the paving and the drive (additive decals, `pools`, faded in with the night).
+    - Checked in game: the gate from the road by day and night, the benches and lamps, the light pools.
   - Limits: the glass doors in the hall (two at the ground, one at the landing) don't open — the way in is entrance 1. A car or scooter can't drive into the hall (the outer walls still count for vehicles). The cut walls may still cast their shadow (not checked). Other buildings on slopes still look short from the uphill side (B-034). Still not built: the amphitheatre, red running track and maroon-roofed shed from the photos (not on the map; where they stand is unknown).
 - **Pitches** (`world/pitches.ts`): every `leisure=pitch` keeps its sport and surface in the pack (`PackArea.sport/surface`) and is drawn properly: football (striped turf or grass, all the lines to FIFA proportions scaled to fit, goals with nets), basketball (green court with a red border, keys, three-point lines, hoops on poles with backboards and rims), tennis (blue court in green, all lines, the net on posts), cricket nets (mats, stumps, net cage), running tracks (red, lanes), others plain. Tall see-through netting round turf pitches and tennis courts. 47 pitches in the area. Not solid (you can walk through nets and goals).
 - Checked in game: GEAR from its football ground and up close (arch, name band, pillars, verandas, tower), the turf pitch with its lines, goal and netting.
