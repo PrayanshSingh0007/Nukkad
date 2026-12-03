@@ -226,6 +226,9 @@ const TOP_PARS = /* glsl */ `
   uniform vec3 uTop;
   uniform float uTint;
   uniform float uMeanLum;
+  uniform float uStripes;
+  uniform vec3 uStripeA;
+  uniform vec3 uStripeB;
   uniform sampler2D uBottomMask;
   uniform vec3 uBottom;
   uniform float uBottomTint;
@@ -238,7 +241,20 @@ const TOP_DYE = /* glsl */ `
     float nkTop = texture2D(uTopMask, vMapUv).r * uTint;
     if (nkTop > 0.004) {
       float nkShade = clamp(mix(1.0, nkLum / uMeanLum, 0.8), 0.3, 1.9);
-      diffuseColor.rgb = mix(diffuseColor.rgb, uTop * nkShade, nkTop);
+      vec3 nkCloth = uTop;
+      // A striped shirt (a uniform): thin stripes of two colours running up the cloth (along the
+      // texture's columns, which run up the body and the sleeves), blending to their average far off.
+      if (uStripes > 0.5) {
+        float nkP = vMapUv.x * 46.0;
+        float nkF = fract(nkP);
+        float nkW = fwidth(nkP);
+        float nkA = smoothstep(0.30 - nkW, 0.30 + nkW, nkF) - smoothstep(0.42 - nkW, 0.42 + nkW, nkF);
+        float nkB = smoothstep(0.62 - nkW, 0.62 + nkW, nkF) - smoothstep(0.69 - nkW, 0.69 + nkW, nkF);
+        vec3 nkStriped = mix(mix(uTop, uStripeA, nkA), uStripeB, nkB);
+        vec3 nkAverage = uTop * 0.81 + uStripeA * 0.12 + uStripeB * 0.07;
+        nkCloth = mix(nkStriped, nkAverage, smoothstep(0.18, 0.45, nkW));
+      }
+      diffuseColor.rgb = mix(diffuseColor.rgb, nkCloth * nkShade, nkTop);
     }
     // The bottom (trousers, skirt), when dyed: a school uniform.
     float nkBottom = texture2D(uBottomMask, vMapUv).r * uBottomTint;
@@ -347,7 +363,7 @@ export class RocketboxPerson {
   /** The head and neck as the clip left them, put back before the next frame's turn. */
   private lookBefore: [THREE.Quaternion, THREE.Quaternion] | null = null;
   /** The top's dye (shared with the body material's shader). */
-  private readonly top = { colour: { value: new THREE.Color() }, tint: { value: 0 }, tintIndex: 0 };
+  private readonly top = { colour: { value: new THREE.Color() }, tint: { value: 0 }, tintIndex: 0, stripes: { value: 0 }, stripeA: { value: new THREE.Color() }, stripeB: { value: new THREE.Color() } };
   /** The bottom's dye (0 = as they come; a uniform's trousers or skirt). */
   private readonly bottom = { colour: { value: new THREE.Color() }, tint: { value: 0 } };
   /** 0 dry … 1 soaked (eases with the rain; less under an umbrella). */
@@ -436,6 +452,9 @@ export class RocketboxPerson {
         shader.uniforms.uTop = this.top.colour;
         shader.uniforms.uTint = this.top.tint;
         shader.uniforms.uMeanLum = { value: top.meanLum };
+        shader.uniforms.uStripes = this.top.stripes;
+        shader.uniforms.uStripeA = this.top.stripeA;
+        shader.uniforms.uStripeB = this.top.stripeB;
         if (!noMask) {
           noMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
           noMask.needsUpdate = true;
@@ -452,7 +471,7 @@ export class RocketboxPerson {
         .replace('#include <common>', `#include <common>\n${pars}`)
         .replace('#include <opaque_fragment>', `${RIM_LIGHT}\n#include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => (top ? 'nukkad-rocketbox-4-top' : 'nukkad-rocketbox-4');
+    material.customProgramCacheKey = () => (top ? 'nukkad-rocketbox-5-top' : 'nukkad-rocketbox-5');
     const standard = material as THREE.MeshStandardMaterial;
     standard.envMap = sharedEnv;
     standard.envMapIntensity = envStrength;
@@ -474,6 +493,7 @@ export class RocketboxPerson {
   setTint(tint: number): void {
     if (tint === this.top.tintIndex) return;
     this.top.tintIndex = tint;
+    this.top.stripes.value = 0;
     const hex = OUTFIT_COLORS[tint - 1];
     this.top.tint.value = hex ? 1 : 0;
     if (!hex) return;
@@ -489,11 +509,19 @@ export class RocketboxPerson {
     if (hex) this.bottom.colour.value.set(hex);
   }
 
-  /** Dyes the top any colour (a uniform's shirt), not just the outfit swatches; null = their own. */
-  setTop(hex: string | null): void {
+  /**
+   * Dyes the top any colour (a uniform's shirt), not just the outfit swatches; null = their own.
+   * `stripes`: two colours of thin vertical stripes on it.
+   */
+  setTop(hex: string | null, stripes: readonly [string, string] | null = null): void {
     this.top.tintIndex = -1;
     this.top.tint.value = hex ? 1 : 0;
     if (hex) this.top.colour.value.set(hex);
+    this.top.stripes.value = hex && stripes ? 1 : 0;
+    if (stripes) {
+      this.top.stripeA.value.set(stripes[0]);
+      this.top.stripeB.value.set(stripes[1]);
+    }
   }
 
   /**

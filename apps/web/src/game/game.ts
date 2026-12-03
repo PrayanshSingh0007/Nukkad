@@ -40,7 +40,7 @@ import { INTERIOR_NAMES, buildInterior, carSpots } from '../world/interiors.ts';
 import type { Interior } from '../world/interiors.ts';
 import { clearDoorHole, setDoorHole, setRoofHole } from '../world/materials.ts';
 import { InsidePeople } from '../world/insidePeople.ts';
-import { SCHOOL_UNIFORM, Students } from '../world/students.ts';
+import { GEAR_UNIFORM, Students, uniformFor } from '../world/students.ts';
 import type { Door } from '@nukkad/worldgen';
 import { LocalPlayer } from './localPlayer.ts';
 import { VEHICLES, gearAt, gearTop, specForModel } from './vehicleSpecs.ts';
@@ -676,7 +676,7 @@ export class Game {
     this.building = inside;
     this.view3d.scene.add(inside.group);
     if (!this.insidePeople.group.parent) this.view3d.scene.add(this.insidePeople.group);
-    this.insidePeople.setSpots(inside.people, door.kind === 'school' ? SCHOOL_UNIFORM : null);
+    this.insidePeople.setSpots(inside.people, door.kind === 'school' ? uniformFor(door.name) : null);
     physics.setInterior(inside.solids);
     if (inside.lift) inside.lift.changed = true;
     const hole = inside.hole;
@@ -961,7 +961,7 @@ export class Game {
       this.insidePeople.setLimit(settings.nearPeople > 0 ? settings.nearPeople + 2 : 0);
       const school = this.world.landmarkStudents;
       if (school.spots.length + school.walks.length > 0) {
-        this.students = new Students(school.spots, school.walks);
+        this.students = new Students(school.spots, school.walks, GEAR_UNIFORM);
         this.students.setLimit(settings.nearPeople > 0 ? settings.nearPeople + 6 : 0);
         this.view3d.scene.add(this.students.group);
       }

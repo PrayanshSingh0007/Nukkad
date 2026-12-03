@@ -1,17 +1,29 @@
 import * as THREE from 'three';
 import { ROCKETBOX_AVATARS, RocketboxPerson, loadRocketbox, rocketboxReady } from '../player/avatar/rocketbox.ts';
 
-/** A school uniform: the shirt and the trousers or skirt (web colours). */
+/** A school uniform: the shirt and the trousers or skirt (web colours), and the shirt's stripes. */
 export interface Uniform {
   top: string;
   bottom: string;
+  stripes?: readonly [string, string];
+}
+
+/** The everyday Bengaluru school uniform, for schools whose own is not known: a white shirt and navy trousers or skirt. */
+export const SCHOOL_UNIFORM: Uniform = { top: '#eeede6', bottom: '#1d2740' };
+
+/** GEAR's own, as the owner described it: a khaki shirt with blue and black vertical stripes, khaki trousers. */
+export const GEAR_UNIFORM: Uniform = { top: '#c2ad84', bottom: '#a8926a', stripes: ['#25407e', '#141414'] };
+
+/** The uniform for a school by its name (GEAR's own; the everyday one elsewhere). */
+export function uniformFor(name: string | undefined): Uniform {
+  return /gear innovative/i.test(name ?? '') ? GEAR_UNIFORM : SCHOOL_UNIFORM;
 }
 
 /**
- * The everyday Bengaluru school uniform: a white shirt and navy trousers or skirt. (Not any one
- * school's: GEAR's own colours are not known here.)
+ * Which people models play students: those whose top has sleeves (Female_Adult_13's is a
+ * sleeveless top, which a school shirt is not).
  */
-export const SCHOOL_UNIFORM: Uniform = { top: '#eeede6', bottom: '#1d2740' };
+export const STUDENT_AVATARS: readonly number[] = ROCKETBOX_AVATARS.map((_, i) => i).filter((i) => ROCKETBOX_AVATARS[i].file !== 'Female_Adult_13');
 
 /** A student's height, metres (middle and high school), seeded 0–1. */
 export function studentHeight(seed: number): number {
@@ -158,12 +170,12 @@ export class Students {
       for (const i of wanted) {
         if (this.pool.some((slot) => slot.at === i)) continue;
         const seed = i < this.spots.length ? this.spots[i].seed : this.walkers[i - this.spots.length].walk.seed;
-        const avatar = (i * 3 + Math.floor(seed * 8)) % ROCKETBOX_AVATARS.length;
+        const avatar = STUDENT_AVATARS[(i * 3 + Math.floor(seed * 8)) % STUDENT_AVATARS.length];
         const kid = Math.round(studentHeight(seed) * 100);
         let slot = this.pool.find((s) => s.at < 0 && s.person.avatar === avatar && s.kid === kid) ?? null;
         if (!slot) {
           const person = new RocketboxPerson(assets, avatar, seed, kid / 100);
-          person.setTop(this.uniform.top);
+          person.setTop(this.uniform.top, this.uniform.stripes ?? null);
           person.setBottom(this.uniform.bottom);
           this.group.add(person.root);
           const free = this.pool.find((s) => s.at < 0);

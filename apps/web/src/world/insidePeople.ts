@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OUTFIT_COLORS } from '@nukkad/shared';
 import { ROCKETBOX_AVATARS, RocketboxPerson, loadRocketbox, rocketboxReady } from '../player/avatar/rocketbox.ts';
-import { type Uniform, schoolTime, studentHeight } from './students.ts';
+import { STUDENT_AVATARS, type Uniform, schoolTime, studentHeight } from './students.ts';
 
 /** A place someone may be inside a building (world): sitting on a seat or standing at work. */
 export interface InsideSpot {
@@ -80,8 +80,9 @@ export class InsidePeople {
       for (const i of wanted) {
         if (this.pool.some((slot) => slot.at === i)) continue;
         const spot = this.spots[i];
-        const avatar = (i * 5 + Math.floor(spot.seed * 8)) % ROCKETBOX_AVATARS.length;
         const student = this.school !== null && spot.pose === 'sit';
+        const pick = i * 5 + Math.floor(spot.seed * 8);
+        const avatar = student ? STUDENT_AVATARS[pick % STUDENT_AVATARS.length] : pick % ROCKETBOX_AVATARS.length;
         const kid = student ? Math.round(studentHeight(spot.seed) * 100) : 0;
         let slot = this.pool.find((s) => s.at < 0 && s.person.avatar === avatar && s.kid === kid) ?? null;
         if (!slot) {
@@ -100,7 +101,7 @@ export class InsidePeople {
         }
         slot.at = i;
         if (student && this.school) {
-          slot.person.setTop(this.school.top);
+          slot.person.setTop(this.school.top, this.school.stripes ?? null);
           slot.person.setBottom(this.school.bottom);
         } else {
           const dye = (spot.seed * 7.13) % 1;
