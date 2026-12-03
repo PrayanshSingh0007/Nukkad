@@ -27,6 +27,17 @@ The owner can no longer use the model that did most of this work, so this sectio
 4. **Speed feel extras** the owner would like: skid marks, tyre smoke, real motion blur.
 5. **Roads:** lane markings on flyover decks; smoother junctions.
 
+## Students at GEAR and in every school (2026-12-03)
+
+- **Uniforms**: the Rocketbox people can now have their trousers or skirt dyed as well as their top. `tools/characters/rocketbox-masks.mjs` paints a second mask per person (`<name>_bottom.png`, hips and legs, not skin or shoes, not what is already the top; brightness as `bottomMeanLum` in `masks.json`); the top masks came out byte-identical. `RocketboxPerson.setTop(hex)` / `setBottom(hex)` dye them; the constructor takes a height (students 1.40–1.66 m).
+- The uniform is the everyday Bengaluru one, white shirt and navy trousers or skirt (`SCHOOL_UNIFORM` in `world/students.ts`). It is not GEAR's own (not known here) — easy to change when the owner says what it is.
+- **School hours** (`schoolTime`, game time): arriving 7:18–8:15, classes 8:15–15:15, going home 15:15–17:30, closed otherwise.
+- **Outside GEAR** (`Students`, spots and paths from `Landmarks`): groups of three or four chatting on the forecourt, students on the benches facing the school, and students walking between entrance 1 and the main gate (round the stair tower) and along the forecourt. All of them while arriving and going home, about a third in class time, none in the evening. The nearest few are drawn (quality's people limit + 6); anyone close turns to look at you.
+- **Inside every school**: the classroom seats are students in uniform (nine in ten in class time, a quarter just after school, none in the evening) and the teacher stands at the blackboard (teachers are drawn first).
+- **Courts on slopes**: a pitch is laid flat at its highest ground, so on a slope you sank into its low end. Now each court has a solid top and, where it stands above the ground, a concrete bank down to the ground at 45° (walkable) with solids for the physics (`PitchSolid`, added to `setLandmarks`).
+- Checked in game: the forecourt at 7:54 (groups, benches, walkers), a classroom at 10:30 (teacher at the blackboard, students at the desks, heads turning), empty at 19:30, a few left at 16:00; standing on the basketball and tennis courts.
+- Limits: students are the adult models made smaller (teen-sized, adult proportions), so no small children. They don't play on the courts or carry bags. Walkers go through parked vehicles on the drive. Only GEAR has students outside; other schools have them in their classrooms only.
+
 ## Buildings on slopes keep their full height (2026-12-03)
 
 - Every building stands on the lowest ground under it, so on a slope its uphill side was buried (B-034). Now homes, flats, offices, schools and civic buildings get the storeys the slope uncovers added at the bottom (`addFloorsForSlope`, at most half as many again), like real hillside buildings; factories, sheds, malls and temples stay cut into the slope.

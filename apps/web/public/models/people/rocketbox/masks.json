@@ -7,7 +7,9 @@
       183,
       132,
       102
-    ]
+    ],
+    "bottomMeanLum": 0.0845,
+    "bottomCoverage": 0.176
   },
   "Female_Adult_03": {
     "meanLum": 0.0838,
@@ -17,7 +19,9 @@
       176,
       122,
       93
-    ]
+    ],
+    "bottomMeanLum": 0.0091,
+    "bottomCoverage": 0.162
   },
   "Female_Adult_13": {
     "meanLum": 0.0628,
@@ -27,7 +31,9 @@
       182,
       130,
       97
-    ]
+    ],
+    "bottomMeanLum": 0.043,
+    "bottomCoverage": 0.184
   },
   "Female_Adult_17": {
     "meanLum": 0.284,
@@ -37,7 +43,9 @@
       195,
       141,
       108
-    ]
+    ],
+    "bottomMeanLum": 0.2994,
+    "bottomCoverage": 0.19
   },
   "Male_Adult_06": {
     "meanLum": 0.0973,
@@ -47,7 +55,9 @@
       181,
       129,
       99
-    ]
+    ],
+    "bottomMeanLum": 0.0216,
+    "bottomCoverage": 0.175
   },
   "Male_Adult_08": {
     "meanLum": 0.3413,
@@ -57,7 +67,9 @@
       173,
       121,
       91
-    ]
+    ],
+    "bottomMeanLum": 0.0178,
+    "bottomCoverage": 0.197
   },
   "Male_Adult_09": {
     "meanLum": 0.014,
@@ -67,7 +79,9 @@
       189,
       141,
       108
-    ]
+    ],
+    "bottomMeanLum": 0.1441,
+    "bottomCoverage": 0.192
   },
   "Male_Adult_16": {
     "meanLum": 0.0959,
@@ -77,6 +91,8 @@
       201,
       150,
       120
-    ]
+    ],
+    "bottomMeanLum": 0.1234,
+    "bottomCoverage": 0.2
   }
 }

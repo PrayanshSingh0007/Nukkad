@@ -123,23 +123,38 @@ export interface RocketboxAssets {
   clips: { f: Map<RocketboxClip, THREE.AnimationClip>; m: Map<RocketboxClip, THREE.AnimationClip> };
   /** Each moving clip's own speed at normal playback (m/s, for a body at scale 1), per sex. */
   speeds: { f: Map<RocketboxClip, number>; m: Map<RocketboxClip, number> };
-  /** Per avatar: where its top is in the body texture (tools/characters/rocketbox-masks.mjs), or null. */
-  tops: { mask: THREE.Texture; meanLum: number }[] | null;
+  /** Per avatar: where its top (and bottom) is in the body texture (tools/characters/rocketbox-masks.mjs), or null. */
+  tops: Garments[] | null;
 }
 
-/** Loads the top masks; null (no recolouring) if any is missing. */
-async function loadTops(): Promise<{ mask: THREE.Texture; meanLum: number }[] | null> {
+/** Where a person's top and bottom are in their body texture, and each one's average brightness. */
+interface Garments {
+  mask: THREE.Texture;
+  meanLum: number;
+  /** Trousers, skirt (null: the files are missing, only the top can be dyed). */
+  bottom: THREE.Texture | null;
+  bottomMeanLum: number;
+}
+
+/** Loads the clothing masks; null (no recolouring) if any top is missing. */
+async function loadTops(): Promise<Garments[] | null> {
   try {
     const response = await fetch(BASE + 'masks.json');
     if (!response.ok) return null;
-    const summary = (await response.json()) as Record<string, { meanLum: number }>;
+    const summary = (await response.json()) as Record<string, { meanLum: number; bottomMeanLum?: number }>;
     const loader = new THREE.TextureLoader();
+    const load = async (file: string): Promise<THREE.Texture> => {
+      const mask = await loader.loadAsync(file);
+      mask.flipY = false; // the same layout as the glTF's own textures
+      mask.colorSpace = THREE.NoColorSpace;
+      return mask;
+    };
     return await Promise.all(
       ROCKETBOX_AVATARS.map(async (a) => {
-        const mask = await loader.loadAsync(`${BASE}${a.file}_top.png`);
-        mask.flipY = false; // the same layout as the glTF's own textures
-        mask.colorSpace = THREE.NoColorSpace;
-        return { mask, meanLum: Math.max(0.01, summary[a.file]?.meanLum ?? 0.2) };
+        const mask = await load(`${BASE}${a.file}_top.png`);
+        const bottom = await load(`${BASE}${a.file}_bottom.png`).catch(() => null);
+        const info = summary[a.file];
+        return { mask, meanLum: Math.max(0.01, info?.meanLum ?? 0.2), bottom, bottomMeanLum: Math.max(0.01, info?.bottomMeanLum ?? 0.2) };
       }),
     );
   } catch {
@@ -211,19 +226,31 @@ const TOP_PARS = /* glsl */ `
   uniform vec3 uTop;
   uniform float uTint;
   uniform float uMeanLum;
+  uniform sampler2D uBottomMask;
+  uniform vec3 uBottom;
+  uniform float uBottomTint;
+  uniform float uBottomMeanLum;
 `;
 const TOP_DYE = /* glsl */ `
   #ifdef USE_MAP
   {
+    float nkLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     float nkTop = texture2D(uTopMask, vMapUv).r * uTint;
     if (nkTop > 0.004) {
-      float nkLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
       float nkShade = clamp(mix(1.0, nkLum / uMeanLum, 0.8), 0.3, 1.9);
       diffuseColor.rgb = mix(diffuseColor.rgb, uTop * nkShade, nkTop);
+    }
+    // The bottom (trousers, skirt), when dyed: a school uniform.
+    float nkBottom = texture2D(uBottomMask, vMapUv).r * uBottomTint;
+    if (nkBottom > 0.004) {
+      float nkShadeB = clamp(mix(1.0, nkLum / uBottomMeanLum, 0.8), 0.3, 1.9);
+      diffuseColor.rgb = mix(diffuseColor.rgb, uBottom * nkShadeB, nkBottom);
     }
   }
   #endif
 `;
+/** Stands in for a missing bottom mask (nothing to dye). */
+let noMask: THREE.DataTexture | null = null;
 
 let loading: Promise<RocketboxAssets | null> | null = null;
 let loaded: RocketboxAssets | null = null;
@@ -321,6 +348,8 @@ export class RocketboxPerson {
   private lookBefore: [THREE.Quaternion, THREE.Quaternion] | null = null;
   /** The top's dye (shared with the body material's shader). */
   private readonly top = { colour: { value: new THREE.Color() }, tint: { value: 0 }, tintIndex: 0 };
+  /** The bottom's dye (0 = as they come; a uniform's trousers or skirt). */
+  private readonly bottom = { colour: { value: new THREE.Color() }, tint: { value: 0 } };
   /** 0 dry … 1 soaked (eases with the rain; less under an umbrella). */
   private readonly wet = { value: 0 };
   /** Each material's dry roughness. */
@@ -333,7 +362,8 @@ export class RocketboxPerson {
   /** A helmet while riding a two-wheeler (null = none). */
   private helmet: THREE.Mesh | null = null;
 
-  constructor(assets: RocketboxAssets, avatar: number, seed = 0.5) {
+  /** `height`: metres, when not an adult's (a school student's). */
+  constructor(assets: RocketboxAssets, avatar: number, seed = 0.5, height?: number) {
     this.avatar = avatar % ROCKETBOX_AVATARS.length;
     const info = ROCKETBOX_AVATARS[this.avatar];
     const body = cloneSkinned(assets.bodies[this.avatar]) as THREE.Group;
@@ -341,7 +371,7 @@ export class RocketboxPerson {
     body.updateMatrixWorld(true);
     const head = body.getObjectByName('Bip01_Head') ?? body.getObjectByName('Bip01 Head');
     const headY = head ? new THREE.Vector3().setFromMatrixPosition(head.matrixWorld).y : 1.6;
-    const target = (info.female ? 1.62 : 1.73) + (seed - 0.5) * 0.12;
+    const target = height ?? (info.female ? 1.62 : 1.73) + (seed - 0.5) * 0.12;
     const scale = (target * 0.93) / Math.max(0.5, headY); // the head bone sits at about 93 % of the height
     this.height = target;
     body.scale.multiplyScalar(scale);
@@ -395,7 +425,7 @@ export class RocketboxPerson {
   }
 
   /** Rim light on every material, and on the body the top's dye (one shader each for everyone). */
-  private shade(material: THREE.Material, top: { mask: THREE.Texture; meanLum: number } | null): void {
+  private shade(material: THREE.Material, top: Garments | null): void {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uRim = RIM;
       shader.uniforms.uWet = this.wet;
@@ -406,6 +436,14 @@ export class RocketboxPerson {
         shader.uniforms.uTop = this.top.colour;
         shader.uniforms.uTint = this.top.tint;
         shader.uniforms.uMeanLum = { value: top.meanLum };
+        if (!noMask) {
+          noMask = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+          noMask.needsUpdate = true;
+        }
+        shader.uniforms.uBottomMask = { value: top.bottom ?? noMask };
+        shader.uniforms.uBottom = this.bottom.colour;
+        shader.uniforms.uBottomTint = this.bottom.tint;
+        shader.uniforms.uBottomMeanLum = { value: top.bottomMeanLum };
         pars += TOP_PARS;
         afterMap = TOP_DYE + WET_DARKEN;
       }
@@ -414,7 +452,7 @@ export class RocketboxPerson {
         .replace('#include <common>', `#include <common>\n${pars}`)
         .replace('#include <opaque_fragment>', `${RIM_LIGHT}\n#include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => (top ? 'nukkad-rocketbox-3-top' : 'nukkad-rocketbox-3');
+    material.customProgramCacheKey = () => (top ? 'nukkad-rocketbox-4-top' : 'nukkad-rocketbox-4');
     const standard = material as THREE.MeshStandardMaterial;
     standard.envMap = sharedEnv;
     standard.envMapIntensity = envStrength;
@@ -443,6 +481,19 @@ export class RocketboxPerson {
     const hsl = { h: 0, s: 0, l: 0 };
     this.top.colour.value.set(hex).getHSL(hsl);
     this.top.colour.value.setHSL(hsl.h, hsl.s * 0.82, hsl.l);
+  }
+
+  /** Dyes the bottom (trousers or skirt) a colour, or back to their own (null). */
+  setBottom(hex: string | null): void {
+    this.bottom.tint.value = hex ? 1 : 0;
+    if (hex) this.bottom.colour.value.set(hex);
+  }
+
+  /** Dyes the top any colour (a uniform's shirt), not just the outfit swatches; null = their own. */
+  setTop(hex: string | null): void {
+    this.top.tintIndex = -1;
+    this.top.tint.value = hex ? 1 : 0;
+    if (hex) this.top.colour.value.set(hex);
   }
 
   /**

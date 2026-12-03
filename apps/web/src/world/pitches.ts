@@ -484,8 +484,72 @@ function netTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+/** A solid box for the physics: centre, half sizes, turned by `rotation` (and tipped by `pitch`). */
+export interface PitchSolid {
+  x: number;
+  y: number;
+  z: number;
+  hx: number;
+  hy: number;
+  hz: number;
+  rotation: number;
+  pitch?: number;
+}
+
+const BANK = rgb('#8a857c');
+
+/**
+ * A pitch is laid flat, so on a slope its low side stands above the ground: there it gets a
+ * concrete bank down to the ground (45°, walkable), and for the physics a solid top and banks,
+ * so you walk on the court instead of sinking into it.
+ */
+function groundUnder(f: Frame, terrain: TerrainGrid, out: Builder, solids: PitchSolid[]): void {
+  const { cx, cz, ux, uz, L, W, y } = f;
+  const at = (a: number, b: number): [number, number] => [cx + ux * a - uz * b, cz + uz * a + ux * b];
+  let low = Infinity;
+  for (let i = 0; i <= 4; i++) {
+    for (let k = 0; k <= 4; k++) {
+      const [px, pz] = at((i / 4 - 0.5) * L, (k / 4 - 0.5) * W);
+      low = Math.min(low, heightAt(terrain, px, pz));
+    }
+  }
+  const d = y - low;
+  if (d < 0.12) return;
+  const yaw = Math.atan2(-uz, ux);
+  solids.push({ x: cx, y: y - (d + 0.4) / 2, z: cz, hx: L / 2, hy: (d + 0.4) / 2, hz: W / 2, rotation: yaw });
+  // The four sides: (a, b) of the edge's middle, its outward direction, its half length.
+  const sides: [number, number, number, number, number][] = [
+    [0, W / 2, 0, 1, L / 2],
+    [0, -W / 2, 0, -1, L / 2],
+    [L / 2, 0, 1, 0, W / 2],
+    [-L / 2, 0, -1, 0, W / 2],
+  ];
+  for (const [ma, mb, oa, ob, half] of sides) {
+    const [ex, ez] = at(ma, mb);
+    const ox = ux * oa - uz * ob;
+    const oz = uz * oa + ux * ob;
+    const sx = -oz;
+    const sz = ox;
+    // Drawn: from the court's edge out and down to the low ground (underground where the
+    // ground is higher, so only the low side shows).
+    const p = (along: number, outward: number, yy: number): number[] => [ex + sx * along + ox * outward, yy, ez + sz * along + oz * outward];
+    const quad = [p(-half, 0, y), p(half, 0, y), p(half + d, d, y - d), p(-half - d, d, y - d)];
+    const nx = (quad[1][1] - quad[0][1]) * (quad[2][2] - quad[0][2]) - (quad[1][2] - quad[0][2]) * (quad[2][1] - quad[0][1]);
+    const ny = (quad[1][2] - quad[0][2]) * (quad[2][0] - quad[0][0]) - (quad[1][0] - quad[0][0]) * (quad[2][2] - quad[0][2]);
+    const nz = (quad[1][0] - quad[0][0]) * (quad[2][1] - quad[0][1]) - (quad[1][1] - quad[0][1]) * (quad[2][0] - quad[0][0]);
+    if (nx * ox + ny + nz * oz > 0) out.quad(quad[0], quad[1], quad[2], quad[3], BANK);
+    else out.quad(quad[0], quad[3], quad[2], quad[1], BANK);
+    // Solid: a slab along the bank's slope, its inner end high (+z = inwards, tipped up 45°).
+    const slope = Math.PI / 4;
+    const cy = y - d / 2 - 0.15 / Math.cos(slope);
+    solids.push({ x: ex + ox * (d / 2), y: cy, z: ez + oz * (d / 2), hx: half + d, hy: 0.15, hz: (d * Math.SQRT2) / 2, rotation: Math.atan2(-ox, -oz), pitch: slope });
+  }
+}
+
 export class Pitches {
   readonly group = new THREE.Group();
+  /** The courts' tops and banks, for the physics. */
+  readonly solids: PitchSolid[] = [];
   private readonly disposables: { dispose(): void }[] = [];
 
   constructor(pitches: PitchData[], terrain: TerrainGrid) {
@@ -494,6 +558,7 @@ export class Pitches {
     for (const pitch of pitches) {
       const f = frameOf(pitch.ring, terrain);
       if (!f) continue;
+      groundUnder(f, terrain, solid, this.solids);
       const p = new PitchPainter(f, solid, lines);
       const sport = pitch.sport;
       const surface = pitch.surface;

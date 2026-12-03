@@ -13,8 +13,9 @@ import { StringLights } from './stringLights.ts';
 import { StallSteam } from './stallSteam.ts';
 import { PerchedBirds } from './perchedBirds.ts';
 import { StreetDogs } from './streetDogs.ts';
-import { Pitches } from './pitches.ts';
+import { type PitchSolid, Pitches } from './pitches.ts';
 import { type LandmarkSolid, Landmarks } from './landmarks.ts';
+import type { StudentSpot, StudentWalk } from './students.ts';
 import { RooftopLaundry } from './rooftopLaundry.ts';
 import { WallPosters } from './wallPosters.ts';
 import { FallingLeaves } from './fallingLeaves.ts';
@@ -264,6 +265,16 @@ export class WorldView {
   /** The sky and city that shiny landmark glass reflects. */
   setReflections(texture: THREE.Texture | null): void {
     this.landmarks.setReflections(texture);
+  }
+
+  /** The courts' flat tops and banks, for the physics. */
+  get pitchSolids(): PitchSolid[] {
+    return this.pitches?.solids ?? [];
+  }
+
+  /** Where students stand, sit and walk outside school landmarks. */
+  get landmarkStudents(): { spots: StudentSpot[]; walks: StudentWalk[] } {
+    return { spots: this.landmarks.studentSpots, walks: this.landmarks.studentWalks };
   }
 
   /** Solids of the landmarks (stairs, landings, columns) for the physics. */

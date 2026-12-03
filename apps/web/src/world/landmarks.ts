@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { makeProjector } from '@nukkad/shared';
 import { type Door, type TerrainGrid, fitRoom, heightAt, pointInRing } from '@nukkad/worldgen';
 import { setOpenCut, withDoorHole } from './materials.ts';
+import type { StudentSpot, StudentWalk } from './students.ts';
 
 /**
  * Landmarks: a few real buildings given their own look, from the owner's photos and words (shapes
@@ -20,6 +21,11 @@ import { setOpenCut, withDoorHole } from './materials.ts';
  */
 
 type Rgb = [number, number, number];
+/** A steady 0–1 number from any number (seeds for who is where). */
+const hash01 = (v: number): number => {
+  const x = Math.sin(v * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
 const rgb = (hex: string): Rgb => {
   const c = new THREE.Color(hex);
   return [c.r, c.g, c.b];
@@ -366,6 +372,9 @@ export class Landmarks {
   readonly solids: LandmarkSolid[] = [];
   /** Names whose own boards are drawn here (the plain shop-style sign is left out for them). */
   readonly boards = new Set<string>();
+  /** Where students stand, talk and sit outside a school landmark, and the paths they walk. */
+  readonly studentSpots: StudentSpot[] = [];
+  readonly studentWalks: StudentWalk[] = [];
   private readonly disposables: { dispose(): void }[] = [];
   /** Open-air areas cut out of a building: the building's outer walls let you through there. */
   private readonly open: { frame: Front; u: number; v: number; y0: number; y1: number }[] = [];
@@ -689,6 +698,11 @@ export class Landmarks {
       for (const post of [-0.7, 0.7]) front.box(solid, sv + post - 0.04, g + 0.42, ov + 0.2, sv + post + 0.04, g + 0.92, ov + 0.26, concrete);
       for (let k = 0; k < 2; k++) front.box(solid, sv - 0.9, g + 0.6 + k * 0.17, ov + 0.24, sv + 0.9, g + 0.72 + k * 0.17, ov + 0.29, wood[(k + 1) % 3]);
       front.solid(this.solids, sv - 0.9, g - 0.1, ov - 0.22, sv + 0.9, g + 0.47, ov + 0.29);
+      // Two students may sit here, facing the school.
+      for (const side of [-0.45, 0.45]) {
+        const p = front.at(sv + side, g, ov - 0.02);
+        this.studentSpots.push({ x: p[0], y: g, z: p[2], facing: front.face, pose: 'sit', seed: hash01(sv * 7 + side) });
+      }
     }
     for (const sv of [sA - 7, sA + 7, sA - 22, -L / 2 + 3]) {
       const ov = 6;
@@ -765,6 +779,40 @@ export class Landmarks {
       gate.box(solid, bs - 0.22, gb - 0.2, bo - 0.22, bs + 0.22, gb + 1.0, bo + 0.22, rgb('#d9a520'));
       for (let k = 0; k < 8; k++) gate.box(solid, bs - 0.05, gb + 1.0 + k * 0.5, bo - 0.05, bs + 0.05, gb + 1.5 + k * 0.5, bo + 0.05, k % 2 ? rgb('#f2f2ee') : rgb('#c0322b'));
       gate.solid(this.solids, bs - 0.22, gb - 0.2, bo - 0.22, bs + 0.22, gb + 1.0, bo + 0.22);
+    }
+
+    // Students on the forecourt: groups of three or four chatting, facing each other (clear of
+    // the benches, lamps and the way in).
+    const faceTowards = (fx: number, fz: number): number => Math.atan2(-fx, -fz);
+    for (const [sv, ov] of [
+      [sA - 3, 10.5],
+      [sA + 4, 11],
+      [sA - 13, 11],
+      [sA - 20, 10.5],
+      [-L / 2 + 9, 10.5],
+      [sA - 8, 3.8],
+    ]) {
+      if (sv < -L / 2 + 1.5 || sv > towerS - 1 || reachAt(sv) < ov + 1.5) continue;
+      const c = front.at(sv, 0, ov);
+      const members = 3 + (hash01(sv * 3.1 + ov) > 0.5 ? 1 : 0);
+      for (let k = 0; k < members; k++) {
+        const a = (k / members) * Math.PI * 2 + sv;
+        const px = c[0] + Math.cos(a) * 0.72;
+        const pz = c[2] + Math.sin(a) * 0.72;
+        const seed = hash01(sv * 11 + ov * 5 + k);
+        this.studentSpots.push({ x: px, y: heightAt(terrain, px, pz) + 0.05, z: pz, facing: faceTowards(c[0] - px, c[2] - pz), pose: seed < 0.6 ? 'talk' : 'stand', seed });
+      }
+    }
+    // Walking between entrance 1 and the main gate, along the front and round the stair tower.
+    {
+      const way: number[][] = [front.at(sA, 0, 3.6), front.at(towerS - 1.5, 0, 5.4), front.at(L / 2 + 3, 0, 6.2)];
+      const gw = plan.gate;
+      if (gw.length > 3 && gw.length < 12) way.push(gw.at(0, 0, -4), gw.at(0, 0, 2.5));
+      const points = way.flatMap((p) => [p[0], heightAt(terrain, p[0], p[2]) + 0.05, p[2]]);
+      for (let k = 0; k < 7; k++) this.studentWalks.push({ points, seed: hash01(900 + k) });
+      // And along the forecourt in front of the benches.
+      const along = [front.at(-L / 2 + 3, 0, 5), front.at(sA - 1, 0, 5)].flatMap((p) => [p[0], heightAt(terrain, p[0], p[2]) + 0.05, p[2]]);
+      for (let k = 0; k < 3; k++) this.studentWalks.push({ points: along, seed: hash01(950 + k) });
     }
 
     if (lampSpots.length) {

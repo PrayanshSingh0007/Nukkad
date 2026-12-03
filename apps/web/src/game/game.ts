@@ -40,6 +40,7 @@ import { INTERIOR_NAMES, buildInterior, carSpots } from '../world/interiors.ts';
 import type { Interior } from '../world/interiors.ts';
 import { clearDoorHole, setDoorHole, setRoofHole } from '../world/materials.ts';
 import { InsidePeople } from '../world/insidePeople.ts';
+import { SCHOOL_UNIFORM, Students } from '../world/students.ts';
 import type { Door } from '@nukkad/worldgen';
 import { LocalPlayer } from './localPlayer.ts';
 import { VEHICLES, gearAt, gearTop, specForModel } from './vehicleSpecs.ts';
@@ -317,6 +318,8 @@ export class Game {
   private doorGrid = new Map<string, Door[]>();
   /** People inside the open building (shopkeepers, people seated…). */
   private readonly insidePeople = new InsidePeople();
+  /** Students outside a school landmark (GEAR), in uniform in school hours. */
+  private students: Students | null = null;
   /** The building whose front door you are near: its inside is built where it stands and its doorway is open. */
   private building: Interior | null = null;
   /** Insides built lately (by building id; null = can't go in), so walking past a row of shops doesn't rebuild them. */
@@ -583,7 +586,9 @@ export class Game {
     }
     this.updateLift(dt, inside);
     // People inside, and the escalators: their steps move, and they carry you while you stand on one.
+    this.insidePeople.hour = this.atmosphere.override ?? 12;
     this.insidePeople.update(dt, player.x, player.y, player.z);
+    this.students?.update(dt, player.x, player.y, player.z, this.atmosphere.override ?? 12);
     building?.update(dt);
     const carried = inside && building ? building.escalatorAt(player.x, player.y, player.z) : null;
     player.conveyor.x = carried?.x ?? 0;
@@ -671,7 +676,7 @@ export class Game {
     this.building = inside;
     this.view3d.scene.add(inside.group);
     if (!this.insidePeople.group.parent) this.view3d.scene.add(this.insidePeople.group);
-    this.insidePeople.setSpots(inside.people);
+    this.insidePeople.setSpots(inside.people, door.kind === 'school' ? SCHOOL_UNIFORM : null);
     physics.setInterior(inside.solids);
     if (inside.lift) inside.lift.changed = true;
     const hole = inside.hole;
@@ -935,7 +940,7 @@ export class Game {
         anisotropy: Math.min(4, this.view3d.renderer.capabilities.getMaxAnisotropy()),
       });
       this.view3d.scene.add(this.world.group);
-      physics.setLandmarks(this.world.landmarkSolids);
+      physics.setLandmarks([...this.world.landmarkSolids, ...this.world.pitchSolids]);
       this.world.setReflections(this.reflections.texture);
       this.streetLife = new StreetLifeView(ready.props, this.reflections.texture);
       this.streets = new StreetFinder(ready.roads);
@@ -954,6 +959,12 @@ export class Game {
       this.waiting = new WaitingPeople(ready.props.stops, this.world.carts);
       this.waiting.setNearLimit(Math.ceil(settings.nearPeople / 2));
       this.insidePeople.setLimit(settings.nearPeople > 0 ? settings.nearPeople + 2 : 0);
+      const school = this.world.landmarkStudents;
+      if (school.spots.length + school.walks.length > 0) {
+        this.students = new Students(school.spots, school.walks);
+        this.students.setLimit(settings.nearPeople > 0 ? settings.nearPeople + 6 : 0);
+        this.view3d.scene.add(this.students.group);
+      }
       this.view3d.scene.add(this.waiting.group);
       this.streetLife.setRadius(settings.streetLifeRadius, settings.shadowSize > 0 ? settings.shadowRange + 10 : 0);
       this.view3d.scene.add(this.streetLife.group);
@@ -1002,6 +1013,7 @@ export class Game {
     this.walkers?.setNearLimit(quality.nearPeople);
     this.waiting?.setNearLimit(Math.ceil(quality.nearPeople / 2));
     this.insidePeople.setLimit(quality.nearPeople > 0 ? quality.nearPeople + 2 : 0);
+    this.students?.setLimit(quality.nearPeople > 0 ? quality.nearPeople + 6 : 0);
     this.streetLife?.setRadius(quality.streetLifeRadius, quality.shadowSize > 0 ? quality.shadowRange + 10 : 0);
     this.applyShadows(quality.shadowSize, quality.shadowRange);
     this.applyBloom(quality.bloom);
