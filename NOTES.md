@@ -27,6 +27,14 @@ The owner can no longer use the model that did most of this work, so this sectio
 4. **Speed feel extras** the owner would like: skid marks, tyre smoke, real motion blur.
 5. **Roads:** lane markings on flyover decks; smoother junctions.
 
+## Engine-style rendering, in the browser (2026-12-04)
+
+- The owner asked for Unity/Unreal; we agreed to stay in the browser (the plan's rule: opens from a link on a phone; Unreal no longer makes browser games, a Unity port would be a full rewrite and heavy on phones) and add what those engines are known for.
+- Already there: MSAA, ACES tone mapping, GTAO ambient occlusion (half size), Unreal-style bloom (quarter size), sun shafts, lens flare and dirt, chromatic fringe, vignette, film grain, speed blur, depth of field in photo mode.
+- **New: exponential height fog with sun inscattering** (`game/heightFog.ts`, like Unreal's Exponential Height Fog), from the scene's depth (the composer's target now has a depth texture): thickest near the ground under the camera, thinning upwards (1/e at about 55 m), warm towards the sun, thicker in morning mist, rain and the night's smog, none indoors; the sky is left alone. About 0.3 ms a frame.
+- **New: contrast-adaptive sharpening** in the cinema pass (as engines do after anti-aliasing), held back on hard edges so it never rings.
+- High quality only (the composer runs there).
+
 ## Car controls and busier streets (2026-12-04)
 
 - **Turn signals** (Z left, C right, or the ◀ ▶ buttons by the speedometer): amber lamps at the car's four corners blink about 1.4 times a second, with the relay's tick-tock (`Sound.tick`), and the arrow on the dash blinks green. Like a real stalk, a signal clicks off by itself once you have turned about 35° that way and straightened up.

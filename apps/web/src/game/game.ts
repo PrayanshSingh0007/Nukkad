@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { HeightFogPass } from './heightFog.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
 import type { AvatarLook } from '@nukkad/shared';
@@ -110,6 +111,7 @@ const CINEMA_SHADER = {
     uTime: { value: 0 },
     uAspect: { value: 1 },
     uThreshold: { value: 2.2 },
+    uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
   },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
@@ -120,6 +122,7 @@ const CINEMA_SHADER = {
     uniform float uTime;
     uniform float uAspect;
     uniform float uThreshold;
+    uniform vec2 uTexel;
     varying vec2 vUv;
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -142,6 +145,16 @@ const CINEMA_SHADER = {
         c = acc / 10.0;
       } else {
         c = texture2D(tDiffuse, vUv).rgb;
+        // Contrast-adaptive sharpening (as engines do after anti-aliasing): crisper edges and
+        // texture, held back where the picture is already contrasty so it never rings.
+        vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
+        vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb;
+        vec3 e = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb;
+        vec3 w = texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb;
+        vec3 lo = min(c, min(min(n, s), min(e, w)));
+        vec3 hi = max(c, max(max(n, s), max(e, w)));
+        vec3 amount = sqrt(clamp(min(lo, 2.0 - hi) / max(hi, vec3(0.001)), 0.0, 1.0)) * 0.22;
+        c = clamp(c + (c * 4.0 - n - s - e - w) * amount * 0.25, lo, hi);
       }
       // The fringe uses unblurred samples, so it fades out as the speed blur comes in.
       float caMix = 0.8 * (1.0 - smoothstep(0.0, 0.25, uBlur));
@@ -289,6 +302,8 @@ export class Game {
   /** High only: renders through a glow pass. */
   private composer: EffectComposer | null = null;
   private cinema: ShaderPass | null = null;
+  /** Unreal-style height fog (High). */
+  private heightFog: HeightFogPass | null = null;
   private cinemaKmh = 0;
   /** The debug overlay's time slider (null = the game's own running day). */
   private hourSlider: number | null = null;
@@ -1247,6 +1262,8 @@ export class Game {
   }
 
   /** Where the sun is on screen and how fast you go, for the cinema pass. */
+  private readonly fogSun = new THREE.Color();
+
   private updateCinema(now: number): void {
     const u = this.cinema?.uniforms;
     if (!u) return;
@@ -1262,6 +1279,18 @@ export class Game {
     u.uBlur.value = this.player?.vehicle ? THREE.MathUtils.smoothstep(this.cinemaKmh, 90, 260) * 0.9 : 0;
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
+    u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));
+    // The height fog: a light city haze (thicker in morning mist, rain, and the night's smog),
+    // thinning upwards from the ground under the camera; none indoors.
+    const fog = this.heightFog;
+    const terrain = this.world?.terrain;
+    if (fog && terrain) {
+      const sky = this.atmosphere.sky.uniforms;
+      const a = this.atmosphere;
+      const density = this.interior ? 0 : 0.0018 + 0.0045 * a.mist + 0.0032 * this.rain + 0.0007 * a.night;
+      fog.enabled = density > 0;
+      fog.set(camera, sunDir, sky.uHorizon.value, this.fogSun.copy(sky.uSunColor.value).multiplyScalar(1.3 * (1 - a.night * 0.85)), density, heightAt(terrain, camera.position.x, camera.position.z) - 3);
+    }
   }
 
   /** The glow pass (High). Bright things over the threshold get a soft halo. */
@@ -1274,14 +1303,19 @@ export class Game {
       this.composer?.dispose();
       this.composer = null;
       this.cinema = null;
+      this.heightFog = null;
       return;
     }
     if (this.composer) return;
     const { renderer, scene, camera } = this.view3d;
     const size = renderer.getSize(new THREE.Vector2());
     const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    // The scene's depth too, for the height fog.
+    target.depthTexture = new THREE.DepthTexture(size.x, size.y);
     const composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
+    this.heightFog = new HeightFogPass();
+    composer.addPass(this.heightFog);
     // Ambient occlusion: the soft darkening where walls meet the ground, in corners and under
     // cars, which is most of what makes a scene look solid instead of flat.
     const ao = new GTAOPass(scene, camera, size.x, size.y);
