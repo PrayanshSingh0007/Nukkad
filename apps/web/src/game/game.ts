@@ -113,6 +113,8 @@ const CINEMA_SHADER = {
     uAspect: { value: 1 },
     uThreshold: { value: 2.2 },
     uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uGain: { value: new THREE.Vector3(1, 1, 1) },
+    uLift: { value: new THREE.Vector3(0, 0, 0) },
   },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
@@ -124,6 +126,8 @@ const CINEMA_SHADER = {
     uniform float uAspect;
     uniform float uThreshold;
     uniform vec2 uTexel;
+    uniform vec3 uGain;
+    uniform vec3 uLift;
     varying vec2 vUv;
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -218,6 +222,7 @@ const CINEMA_SHADER = {
       c = mix(vec3(luma), c, 1.12);                                   // colour
       c = mix(c, c * c * (3.0 - 2.0 * min(c, vec3(1.0))), 0.12);       // gentle contrast below white
       c *= mix(vec3(0.96, 0.99, 1.05), vec3(1.04, 1.0, 0.95), smoothstep(0.05, 0.8, luma)); // cool shadows, warm lights
+      c = c * uGain + uLift * (1.0 - clamp(c, 0.0, 1.0));             // the time of day's grade
       c *= 1.0 - r2 * (0.38 + uBlur * 0.3);                            // vignette, stronger at speed
       c *= 1.0 + (hash(vUv * vec2(1931.0, 1213.0) + fract(uTime * 7.13)) - 0.5) * 0.045; // film grain
       gl_FragColor = vec4(max(c, vec3(0.0)), 1.0);
@@ -307,6 +312,7 @@ export class Game {
   private heightFog: HeightFogPass | null = null;
   /** Screen-space reflections on wet ground (High). */
   private wetReflections: WetReflectionPass | null = null;
+
   private cinemaKmh = 0;
   /** The debug overlay's time slider (null = the game's own running day). */
   private hourSlider: number | null = null;
@@ -1273,6 +1279,8 @@ export class Game {
     const u = this.cinema?.uniforms;
     if (!u) return;
     const camera = this.view3d.camera;
+    // This frame's view for the depth effects (three only refreshes it when it draws).
+    camera.updateMatrixWorld();
     const sunDir = this.atmosphere.sky.uniforms.uSunDir.value;
     const p = this.sunOnScreen.copy(camera.position).addScaledVector(sunDir, 1000).project(camera);
     const facing = camera.getWorldDirection(new THREE.Vector3()).dot(sunDir);
@@ -1286,6 +1294,16 @@ export class Game {
     u.uAspect.value = camera.aspect;
     u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));
     const size = this.view3d.renderer.getDrawingBufferSize(this.ssrSize);
+    {
+      const a = this.atmosphere;
+      // Colour grading by the time of day: golden hour warm, blue hour cool, night teal and sodium.
+      const elevation = sunDir.y;
+      const golden = THREE.MathUtils.smoothstep(elevation, -0.02, 0.04) * (1 - THREE.MathUtils.smoothstep(elevation, 0.12, 0.3));
+      const blue = THREE.MathUtils.smoothstep(elevation, -0.16, -0.06) * (1 - THREE.MathUtils.smoothstep(elevation, -0.02, 0.03));
+      const night = a.night * (1 - blue);
+      u.uGain.value.set(1 + 0.08 * golden - 0.06 * blue + 0.03 * night, 1 - 0.01 * golden - 0.02 * blue - 0.01 * night, 1 - 0.12 * golden + 0.08 * blue - 0.04 * night);
+      u.uLift.value.set(0.008 * golden, 0.004 * golden + 0.004 * blue + 0.006 * night, 0.012 * blue + 0.01 * night);
+    }
     this.wetReflections?.set(camera, size.x, size.y, this.interior ? 0 : Math.min(1, this.wetness * 1.2), (now / 1000) % 1000);
     // The height fog: a light city haze (thicker in morning mist, rain, and the night's smog),
     // thinning upwards from the ground under the camera; none indoors.
@@ -1295,7 +1313,9 @@ export class Game {
       const sky = this.atmosphere.sky.uniforms;
       const a = this.atmosphere;
       const density = this.interior ? 0 : 0.0018 + 0.0045 * a.mist + 0.0032 * this.rain + 0.0007 * a.night;
-      fog.enabled = density > 0;
+      // Only one pass may read the scene's depth after it is drawn (the next one would draw into
+      // that very buffer): while wet roads mirror the street the scene's own fog does the haze.
+      fog.enabled = density > 0 && !this.wetReflections?.enabled;
       fog.set(camera, sunDir, sky.uHorizon.value, this.fogSun.copy(sky.uSunColor.value).multiplyScalar(1.3 * (1 - a.night * 0.85)), density, heightAt(terrain, camera.position.x, camera.position.z) - 3);
     }
   }
@@ -1312,6 +1332,7 @@ export class Game {
       this.cinema = null;
       this.heightFog = null;
       this.wetReflections = null;
+
       return;
     }
     if (this.composer) return;
@@ -1326,6 +1347,7 @@ export class Game {
     // Wet roads mirror the street (screen-space reflections), then the height fog.
     this.wetReflections = new WetReflectionPass(scenePass);
     composer.addPass(this.wetReflections);
+    // The fog, then heat shimmer through it.
     this.heightFog = new HeightFogPass(scenePass);
     composer.addPass(this.heightFog);
     // Ambient occlusion: the soft darkening where walls meet the ground, in corners and under

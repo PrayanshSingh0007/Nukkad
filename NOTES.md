@@ -29,6 +29,10 @@ The owner can no longer use the model that did most of this work, so this sectio
 
 ## Engine-style rendering, in the browser (2026-12-04)
 
+- **Time-of-day colour grading** (cinema pass, `uGain`/`uLift`): golden hour warm, blue hour cool, night teal shadows with warm lights. Checked in game at dusk.
+- The camera's matrices are refreshed before the depth effects read them (they were a frame late, so fog and reflections lagged when the camera turned).
+- **Tried and taken out:** contact shadows (about 4 ms a frame for little visible gain), heat haze and camera motion blur. A pass that reads the scene's depth must not run after another one, because the second draws into the very buffer that holds the depth (the composer swaps between two). To bring them back: copy the depth into its own texture after the scene is drawn, then any number of passes can read it. Until then, the height fog steps aside while the wet-road reflections are on.
+
 - The owner asked for Unity/Unreal; we agreed to stay in the browser (the plan's rule: opens from a link on a phone; Unreal no longer makes browser games, a Unity port would be a full rewrite and heavy on phones) and add what those engines are known for.
 - Already there: MSAA, ACES tone mapping, GTAO ambient occlusion (half size), Unreal-style bloom (quarter size), sun shafts, lens flare and dirt, chromatic fringe, vignette, film grain, speed blur, depth of field in photo mode.
 - **New: exponential height fog with sun inscattering** (`game/heightFog.ts`, like Unreal's Exponential Height Fog), from the scene's depth (the composer's target now has a depth texture): thickest near the ground under the camera, thinning upwards (1/e at about 55 m), warm towards the sun, thicker in morning mist, rain and the night's smog, none indoors; the sky is left alone. About 0.3 ms a frame.
