@@ -12,6 +12,10 @@ import { TrafficRiders } from './trafficRiders.ts';
 type ModelSource = (name: string, light: boolean) => { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] } | null;
 
 const STOP_AHEAD_M = 9; // traffic stops when you stand this close in front of it
+/** How fast traffic crosses a speed-breaker, m/s (about 12 km/h). */
+const BUMP_CRAWL = 3.4;
+const BUMP_EULER = new THREE.Euler();
+
 /** The space a vehicle keeps behind the one ahead of it in its lane (bumper to bumper), metres. */
 const GAP_M = 2.2;
 /** Two-wheelers have one headlight in the middle. */
@@ -150,6 +154,9 @@ export class TrafficView {
   private readonly exhaust = new TrafficExhaust();
   /** 0–1: how cold and damp the air is (morning mist): engines breathe white vapour. */
   private cold = 0;
+
+  /** Speed-breakers: drivers slow to a crawl for them and rock over them. */
+  bumps: { heightAt(x: number, z: number): number; ahead(x: number, z: number, heading: number, reach?: number): boolean } | null = null;
 
   constructor(routes: TrafficRoute[], terrain: TerrainGrid, models: ModelSource, paint: (name: string, variant: number) => THREE.Color | null) {
     this.lanes = routes.map((route) => ({ route, delay: 0, x: 0, y: 0, z: 0, heading: 0, blocked: 0, lastD: Infinity, closing: false, held: 0, pullAway: 0, smoke: Math.random() }));
@@ -320,6 +327,11 @@ export class TrafficView {
           this.sounds.push({ kind: 'honk', x: pose.x, z: pose.z, speed: 0, vehicle: route.kind });
         }
       } else lane.blocked = 0;
+      // A speed-breaker just ahead: down to a crawl (about 12 km/h) until over it.
+      if (this.bumps && route.speed > BUMP_CRAWL && Math.abs(pose.x - px) < this.radius && Math.abs(pose.z - pz) < this.radius && this.bumps.ahead(pose.x, pose.z, pose.heading)) {
+        lane.delay += (route.speed - BUMP_CRAWL) * dt;
+        pose = trafficPose(route, seconds * route.speed - lane.delay);
+      }
       lane.x = pose.x;
       lane.z = pose.z;
       lane.heading = pose.heading;
@@ -390,9 +402,22 @@ export class TrafficView {
       if (!mesh) continue;
       const i = counts.get(key) ?? 0;
       if (i >= mesh.instanceMatrix.count) continue;
-      rotation.setFromAxisAngle(up, pose.heading);
-      mesh.setMatrixAt(i, matrix.compose(position.set(pose.x, lane.y, pose.z), rotation, one));
-      if (this.riders.has(lane)) this.riders.place(lane, route.kind, ((route.variant * 7 + Math.round(route.speed * 13)) % 97) / 97, pose.x, lane.y, pose.z, pose.heading, route.speed, dt);
+      // Over a speed-breaker: the body rises and the nose goes up, then down.
+      let bumpY = 0;
+      let bumpPitch = 0;
+      if (this.bumps && d < 80) {
+        const half = (VEHICLE_HALF[route.kind]?.[1] ?? 2) * 0.62;
+        const fx = -Math.sin(pose.heading);
+        const fz = -Math.cos(pose.heading);
+        const front = this.bumps.heightAt(pose.x + fx * half, pose.z + fz * half);
+        const rear = this.bumps.heightAt(pose.x - fx * half, pose.z - fz * half);
+        bumpY = (front + rear) / 2;
+        bumpPitch = Math.atan2(front - rear, 2 * half);
+      }
+      if (bumpPitch !== 0) rotation.setFromEuler(BUMP_EULER.set(bumpPitch, pose.heading, 0, 'YXZ'));
+      else rotation.setFromAxisAngle(up, pose.heading);
+      mesh.setMatrixAt(i, matrix.compose(position.set(pose.x, lane.y + bumpY, pose.z), rotation, one));
+      if (this.riders.has(lane)) this.riders.place(lane, route.kind, ((route.variant * 7 + Math.round(route.speed * 13)) % 97) / 97, pose.x, lane.y + bumpY, pose.z, pose.heading, route.speed, dt);
       else this.drivers.place(route.kind, route.variant * 7 + Math.round(route.speed * 13), matrix);
       const name = VEHICLE_KINDS[route.kind];
       const paint = name === 'taxi' || name === 'ambulance' ? null : this.paint(name, route.variant);

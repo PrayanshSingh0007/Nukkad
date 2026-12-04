@@ -13,6 +13,7 @@ export type { NamedRoad } from './areas/streets.ts';
 export { buildWaterMesh } from './areas/water.ts';
 export { prepareWorld } from './chunk/prepare.ts';
 export { clearMainRoads } from './roads/clearRoads.ts';
+export { BUMP_STRIDE, placeSpeedBumps } from './roads/speedBumps.ts';
 export type { Door, InteriorKind } from './buildings/doors.ts';
 export { fitRoom } from './buildings/doors.ts';
 export { pointInRing } from './geom/polygon.ts';

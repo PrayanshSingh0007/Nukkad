@@ -546,10 +546,28 @@ function groundUnder(f: Frame, terrain: TerrainGrid, out: Builder, solids: Pitch
   }
 }
 
+/**
+ * A basketball court for players: its middle, its own axes (a along, b across: world =
+ * (cx + ux·a − uz·b, cz + uz·a + ux·b)), its level, its half length and width to the lines, and
+ * each rim's middle (world, at a = ±rimA).
+ */
+export interface Court {
+  cx: number;
+  cz: number;
+  ux: number;
+  uz: number;
+  y: number;
+  a: number;
+  b: number;
+  rimA: number;
+}
+
 export class Pitches {
   readonly group = new THREE.Group();
   /** The courts' tops and banks, for the physics. */
   readonly solids: PitchSolid[] = [];
+  /** Basketball courts (for players). */
+  readonly courts: Court[] = [];
   private readonly disposables: { dispose(): void }[] = [];
 
   constructor(pitches: PitchData[], terrain: TerrainGrid) {
@@ -565,7 +583,11 @@ export class Pitches {
       if (sport === 'soccer' || sport === 'football' || ((sport === 'multi' || sport === '') && f.L > 40 && f.W > 25)) {
         soccer(p, f, surface === 'artificial_turf');
         if (surface === 'artificial_turf') p.fence(Math.min(6, 3 + f.L * 0.04), rgb('#1f3a2a'));
-      } else if (sport === 'basketball') basketball(p, f);
+      } else if (sport === 'basketball') {
+        basketball(p, f);
+        const s = Math.min((f.L - 2) / 28, (f.W - 2) / 15, 1);
+        this.courts.push({ cx: f.cx, cz: f.cz, ux: f.ux, uz: f.uz, y: f.y, a: 14 * s, b: 7.5 * s, rimA: 14 * s - 1.575 * s });
+      }
       else if (sport === 'tennis' || sport === 'badminton') {
         tennis(p, f);
         p.fence(3.5, rgb('#1f3a2a'));

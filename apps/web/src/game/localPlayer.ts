@@ -97,6 +97,10 @@ export class LocalPlayer {
     this.rideSpeed = 0;
     this.yawVelocity = 0;
     this.bodyPitch = 0;
+    this.bumpHeave = 0;
+    this.bumpPitch = 0;
+    this.heaveSpeed = 0;
+    this.pitchSpeed = 0;
     this.bodyRoll = 0;
     this.longAccel = 0;
     this.slip = 0;
@@ -135,6 +139,17 @@ export class LocalPlayer {
   seat: { x: number; y: number; z: number; facing: number } | null = null;
   /** Standing on a moving walkway or escalator: carried along at this velocity (m/s, world). */
   readonly conveyor = { x: 0, y: 0, z: 0 };
+  /** Speed-breakers: the hump's height above the road at a point (0 = none). Set by the game. */
+  bumpAt: ((x: number, z: number) => number) | null = null;
+  /** Called the moment a wheel hits a speed-breaker: how hard, 0–1. */
+  onBump: ((hard: number) => void) | null = null;
+  /** The vehicle's body on its springs over a bump: rise (m) and nose-up pitch (rad). */
+  bumpHeave = 0;
+  bumpPitch = 0;
+  private heaveSpeed = 0;
+  private pitchSpeed = 0;
+  /** Which axles (front, rear) are on a hump right now. */
+  private readonly onHump = [false, false];
   /** Carried (riding a lift): drawn here, standing still, no physics until let go. */
   hold: { x: number; y: number; z: number } | null = null;
 
@@ -195,7 +210,8 @@ export class LocalPlayer {
     // Kerbs and steps are climbed in one physics step; easing the height hides the pop.
     this.smoothY += (y - this.smoothY) * Math.min(1, dt * 18);
     if (Math.abs(y - this.smoothY) > 1.5) this.smoothY = y;
-    this.y = this.smoothY;
+    // Walking over a speed-breaker: feet on top of the hump.
+    this.y = this.smoothY + (this.bumpAt ? this.bumpAt(this.x, this.z) : 0);
 
     const heading = moving ? Math.atan2(-wantX, -wantZ) : null;
     this.avatar.update(dt, this.x, this.y, this.z, { speed: this.speed, heading, grounded: body.grounded, emote: this.emote });
@@ -212,6 +228,7 @@ export class LocalPlayer {
     }
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0;
     this.smoothDrawnPosition(dt);
+    this.y += this.bumpHeave;
     const share = Math.min(1, Math.abs(this.rideSpeed) / vehicle.maxSpeed);
     const leanTarget = vehicle.leans ? -this.steerInput * share * MAX_LEAN * Math.sign(this.rideSpeed || 1) : 0;
     this.lean += (leanTarget - this.lean) * Math.min(1, dt * 6);
@@ -275,6 +292,7 @@ export class LocalPlayer {
     const wantX = -Math.sin(this.heading) * this.rideSpeed;
     const wantZ = -Math.cos(this.heading) * this.rideSpeed;
     this.step(wantX, wantZ, groundAt, this.handbrake ? vehicle.driftGrip : vehicle.grip);
+    this.overBumps(vehicle);
 
     // Sliding: the angle between where the car points and where it goes. It scrubs speed.
     const going = Math.hypot(this.velocityX, this.velocityZ);
@@ -315,6 +333,42 @@ export class LocalPlayer {
       const assist = (1 - Math.min(1, Math.abs(this.steerInput) * 1.5)) * 2.2;
       this.heading += diff * Math.min(1, STEP_S * assist);
     }
+  }
+
+  /**
+   * Speed-breakers: the hump under the front and rear wheels pushes the body up on its springs
+   * (a damped spring, so crawling over rocks it gently and hitting one fast jolts it and makes it
+   * bounce), the nose goes up then down, and each hit costs speed, more the faster you go.
+   */
+  private overBumps(vehicle: VehicleSpec): void {
+    const bumpAt = this.bumpAt;
+    if (!bumpAt) return;
+    const body = this.body;
+    const fx = -Math.sin(this.heading);
+    const fz = -Math.cos(this.heading);
+    const half = vehicle.wheelbase / 2;
+    const front = bumpAt(body.x + fx * half, body.z + fz * half);
+    const rear = bumpAt(body.x - fx * half, body.z - fz * half);
+    [front, rear].forEach((h, i) => {
+      const up = h > 0.012;
+      if (up && !this.onHump[i]) {
+        const v = Math.abs(this.rideSpeed);
+        const hard = Math.min(1, Math.max(0, (v - 1.5) / 11));
+        this.rideSpeed -= Math.sign(this.rideSpeed) * Math.min(v * 0.3, 0.028 * v * v);
+        // The tyre slams into the hump: the body is kicked up (and the nose, by the front wheel).
+        this.heaveSpeed += hard * (vehicle.leans ? 1.1 : 0.8);
+        this.pitchSpeed += hard * (i === 0 ? 1 : -0.6) * (vehicle.leans ? 0.9 : 0.6);
+        this.onBump?.(hard);
+      }
+      this.onHump[i] = up;
+    });
+    const k = vehicle.leans ? 170 : 130;
+    const c = vehicle.leans ? 10 : 7.5;
+    this.heaveSpeed += (k * ((front + rear) / 2 - this.bumpHeave) - c * this.heaveSpeed) * STEP_S;
+    this.bumpHeave += this.heaveSpeed * STEP_S;
+    const pitch = Math.atan2(front - rear, vehicle.wheelbase);
+    this.pitchSpeed += (k * (pitch - this.bumpPitch) - c * this.pitchSpeed) * STEP_S;
+    this.bumpPitch += this.pitchSpeed * STEP_S;
   }
 
   private smoothDrawnPosition(dt: number): void {

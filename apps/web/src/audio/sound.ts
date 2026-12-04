@@ -463,6 +463,109 @@ export class Sound {
   }
 
   /**
+   * A basketball: a dribble or a bounce on the court (a hollow thump), the ball hitting the
+   * rim (a ringing clank) or dropping through the net (a swish). `level` 0–1 (by distance).
+   */
+  ball(kind: 'bounce' | 'rim' | 'swish', level: number): void {
+    const context = this.context;
+    if (!context || !this.outdoorFilter || !this.whiteNoise || this.muted || level < 0.02) return;
+    const now = context.currentTime;
+    const out = context.createGain();
+    out.gain.value = level;
+    out.connect(this.outdoorFilter);
+    const parts: AudioNode[] = [out];
+    if (kind === 'bounce') {
+      const osc = context.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(70, now + 0.09);
+      const g = context.createGain();
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(0.22, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.12);
+      osc.connect(g).connect(out);
+      osc.start(now);
+      osc.stop(now + 0.14);
+      parts.push(osc, g);
+    } else if (kind === 'rim') {
+      for (const [f, l] of [
+        [523, 0.08],
+        [791, 0.05],
+        [1340, 0.025],
+      ]) {
+        const osc = context.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.value = f * (0.98 + Math.random() * 0.04);
+        const g = context.createGain();
+        g.gain.setValueAtTime(0, now);
+        g.gain.linearRampToValueAtTime(l, now + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0003, now + 0.45);
+        osc.connect(g).connect(out);
+        osc.start(now);
+        osc.stop(now + 0.5);
+        parts.push(osc, g);
+      }
+    } else {
+      const noise = context.createBufferSource();
+      noise.buffer = this.whiteNoise;
+      const filter = context.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 2600;
+      filter.Q.value = 0.7;
+      const g = context.createGain();
+      g.gain.setValueAtTime(0, now);
+      g.gain.linearRampToValueAtTime(0.09, now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + 0.3);
+      noise.connect(filter).connect(g).connect(out);
+      noise.start(now, Math.random() * 1.5);
+      noise.stop(now + 0.32);
+      parts.push(noise, filter, g);
+    }
+    window.setTimeout(() => parts.forEach((node) => node.disconnect()), 700);
+  }
+
+  /**
+   * A wheel hitting a speed-breaker: a low thud through the car (a falling sine and a dull burst
+   * of noise), and at speed the clunk of the suspension bottoming out. `hard` 0–1.
+   */
+  thump(hard: number): void {
+    const context = this.context;
+    if (!context || !this.master || !this.whiteNoise || this.muted) return;
+    const now = context.currentTime;
+    const level = 0.05 + 0.25 * hard;
+    const osc = context.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(95 + 30 * hard, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+    const body = context.createGain();
+    body.gain.setValueAtTime(0, now);
+    body.gain.linearRampToValueAtTime(level, now + 0.008);
+    body.gain.exponentialRampToValueAtTime(0.0005, now + 0.28);
+    osc.connect(body).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.3);
+    const noise = context.createBufferSource();
+    noise.buffer = this.whiteNoise;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 260 + 900 * hard;
+    const thud = context.createGain();
+    thud.gain.setValueAtTime(0, now);
+    thud.gain.linearRampToValueAtTime(level * 0.7, now + 0.005);
+    thud.gain.exponentialRampToValueAtTime(0.0005, now + 0.12 + 0.1 * hard);
+    noise.connect(filter).connect(thud).connect(this.master);
+    noise.start(now, Math.random() * 1.5);
+    noise.stop(now + 0.3);
+    osc.onended = () => {
+      osc.disconnect();
+      body.disconnect();
+      noise.disconnect();
+      filter.disconnect();
+      thud.disconnect();
+    };
+  }
+
+  /**
    * Thunder after a lightning flash: a crack (if close) and a long low rumble that rolls
    * around. `delay` seconds (light arrives first), `near` 0–1.
    */

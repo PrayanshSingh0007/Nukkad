@@ -1,6 +1,6 @@
 import { PACK_VERSION, decodePack } from '@nukkad/shared';
 import type { WirePack } from '@nukkad/shared';
-import { GROUND_MAP_SIZE, MINI_MAP_SIZE, clearMainRoads, paintMiniMap, streetLabels, namedRoads, buildTrafficRoutes, buildWalkRoutes, findSpawn, buildChunk, buildTerrainMesh, buildWaterMesh, meshBuffers, paintGroundMap, prepareWorld } from '@nukkad/worldgen';
+import { GROUND_MAP_SIZE, MINI_MAP_SIZE, clearMainRoads, placeSpeedBumps, paintMiniMap, streetLabels, namedRoads, buildTrafficRoutes, buildWalkRoutes, findSpawn, buildChunk, buildTerrainMesh, buildWaterMesh, meshBuffers, paintGroundMap, prepareWorld } from '@nukkad/worldgen';
 import type { ChunkLod, PreparedWorld } from '@nukkad/worldgen';
 import type { FromWorker, ToWorker } from './protocol.ts';
 
@@ -61,6 +61,7 @@ async function load(url: string): Promise<void> {
     stringLights: world.props.stringLights.slice(),
     posters: world.props.posters.slice(),
   };
+  const bumps = placeSpeedBumps(pack, world.terrain);
   const prepareMs = performance.now() - prepareStart;
 
   scope.postMessage(
@@ -95,6 +96,7 @@ async function load(url: string): Promise<void> {
       walkers: buildWalkRoutes(pack, Math.min(900, Math.round(160 * (pack.halfSize / 600) ** 2))),
       doors: world.doors,
       pitches: pack.areas.filter((a) => a.kind === 'pitch').map((a) => ({ ring: a.ring.map((v) => v / 10), sport: a.sport ?? '', surface: a.surface ?? '' })),
+      bumps,
     },
     [
       terrain.positions.buffer,
@@ -115,6 +117,7 @@ async function load(url: string): Promise<void> {
       props.cables.buffer,
       props.stringLights.buffer,
       props.posters.buffer,
+      bumps.buffer,
       ...meshBuffers(water),
     ],
   );

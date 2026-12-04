@@ -372,6 +372,8 @@ export class Landmarks {
   readonly solids: LandmarkSolid[] = [];
   /** Names whose own boards are drawn here (the plain shop-style sign is left out for them). */
   readonly boards = new Set<string>();
+  /** A school landmark's playground: courts within `r` of (x, z) are where its students play. */
+  playground: { x: number; z: number; r: number } | null = null;
   /** Where students stand, talk and sit outside a school landmark, and the paths they walk. */
   readonly studentSpots: StudentSpot[] = [];
   readonly studentWalks: StudentWalk[] = [];
@@ -802,6 +804,11 @@ export class Landmarks {
         const seed = hash01(sv * 11 + ov * 5 + k);
         this.studentSpots.push({ x: px, y: heightAt(terrain, px, pz) + 0.05, z: pz, facing: faceTowards(c[0] - px, c[2] - pz), pose: seed < 0.6 ? 'talk' : 'stand', seed });
       }
+    }
+    // The courts in front of the school are where they play.
+    {
+      const p = front.at(sA, 0, 18);
+      this.playground = { x: p[0], z: p[2], r: 40 };
     }
     // Walking between entrance 1 and the main gate, along the front and round the stair tower.
     {

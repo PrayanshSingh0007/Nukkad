@@ -478,11 +478,7 @@ const ROAD_GLSL = /* glsl */ `
     float grid = step(0.75, fract(mc.x * 6.0)) + step(0.75, fract(mc.y * 6.0));
     vec3 iron = vec3(0.22, 0.21, 0.2) * (1.0 - 0.25 * min(grid, 1.0)) + ring * 0.08;
     diffuseColor.rgb = mix(diffuseColor.rgb, iron, cover * nearR * step(5.5, vRoad.z * 2.0));
-    // Painted speed-breakers across smaller roads, now and then: yellow and black stripes.
-    float bump = step(0.86, nkHash(vec2(floor(vRoad.y / 80.0), vRoad.z))) * (1.0 - smoothstep(0.75, 0.8, abs(mod(vRoad.y, 80.0) - 40.0)));
-    bump *= step(vRoad.z, 4.0);
-    vec3 stripe = mix(vec3(0.85, 0.7, 0.1), vec3(0.08), step(0.5, fract(vRoad.x / 0.9)));
-    diffuseColor.rgb = mix(diffuseColor.rgb, stripe, bump);
+    // (Speed-breakers are real humps now: world/speedBumps.ts.)
     float fw = fwidth(vRoad.x) + 0.001;
     float centre = (1.0 - smoothstep(0.07, 0.07 + fw, across)) * step(0.5, fract(vRoad.y / 6.0));
     float edge = smoothstep(vRoad.z - 0.42 - fw, vRoad.z - 0.42, across) * (1.0 - smoothstep(vRoad.z - 0.3, vRoad.z - 0.3 + fw, across));
@@ -533,7 +529,7 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
          }`,
       );
   };
-  material.customProgramCacheKey = () => 'nukkad-roads-7';
+  material.customProgramCacheKey = () => 'nukkad-roads-8';
 }
 
 /** Breaks up the flat ground colour with soft blotches and fine grain. */

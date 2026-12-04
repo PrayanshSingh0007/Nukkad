@@ -13,8 +13,9 @@ import { StringLights } from './stringLights.ts';
 import { StallSteam } from './stallSteam.ts';
 import { PerchedBirds } from './perchedBirds.ts';
 import { StreetDogs } from './streetDogs.ts';
-import { type PitchSolid, Pitches } from './pitches.ts';
+import { type Court, type PitchSolid, Pitches } from './pitches.ts';
 import { type LandmarkSolid, Landmarks } from './landmarks.ts';
+import { SpeedBumps } from './speedBumps.ts';
 import type { StudentSpot, StudentWalk } from './students.ts';
 import { RooftopLaundry } from './rooftopLaundry.ts';
 import { WallPosters } from './wallPosters.ts';
@@ -94,6 +95,8 @@ export class WorldView {
   private pitches: Pitches | null = null;
   /** Real buildings with their own look (GEAR school's arch and name band). */
   private landmarks: Landmarks;
+  /** Speed-breakers across the smaller roads (felt when you drive over them). */
+  readonly bumps: SpeedBumps;
   private laundry: RooftopLaundry | null = null;
   private posters: WallPosters | null = null;
   /** Where ground pigeons gather: [x, y, z] (carts and bus stops), set before the cables are added. */
@@ -119,6 +122,8 @@ export class WorldView {
       this.pitches = new Pitches(ready.pitches, this.terrain);
       this.group.add(this.pitches.group);
     }
+    this.bumps = new SpeedBumps(ready.bumps ?? new Float32Array(0));
+    if (this.bumps.mesh) this.group.add(this.bumps.mesh);
     this.landmarks = new Landmarks(ready.doors, ready.info, this.terrain, ready.pitches ?? []);
     this.group.add(this.landmarks.group);
     // Water tanks (and the washing by them) on a roof that a landmark opened to the air go too.
@@ -267,14 +272,21 @@ export class WorldView {
     this.landmarks.setReflections(texture);
   }
 
+  /** Basketball courts (where students play). */
+  get courts(): Court[] {
+    return this.pitches?.courts ?? [];
+  }
+
   /** The courts' flat tops and banks, for the physics. */
   get pitchSolids(): PitchSolid[] {
     return this.pitches?.solids ?? [];
   }
 
-  /** Where students stand, sit and walk outside school landmarks. */
-  get landmarkStudents(): { spots: StudentSpot[]; walks: StudentWalk[] } {
-    return { spots: this.landmarks.studentSpots, walks: this.landmarks.studentWalks };
+  /** Where students stand, sit and walk outside school landmarks, and the courts they play on. */
+  get landmarkStudents(): { spots: StudentSpot[]; walks: StudentWalk[]; courts: Court[] } {
+    const ground = this.landmarks.playground;
+    const courts = ground ? this.courts.filter((c) => Math.hypot(c.cx - ground.x, c.cz - ground.z) < ground.r) : [];
+    return { spots: this.landmarks.studentSpots, walks: this.landmarks.studentWalks, courts };
   }
 
   /** Solids of the landmarks (stairs, landings, columns) for the physics. */
@@ -305,6 +317,7 @@ export class WorldView {
     this.dogs?.dispose();
     this.pitches?.dispose();
     this.landmarks.dispose();
+    this.bumps.dispose();
     this.laundry?.dispose();
     this.posters?.dispose();
     this.leaves?.dispose();

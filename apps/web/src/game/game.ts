@@ -41,6 +41,7 @@ import type { Interior } from '../world/interiors.ts';
 import { clearDoorHole, setDoorHole, setRoofHole } from '../world/materials.ts';
 import { InsidePeople } from '../world/insidePeople.ts';
 import { GEAR_UNIFORM, Students, uniformFor } from '../world/students.ts';
+import { BasketballGame } from '../world/basketball.ts';
 import type { Door } from '@nukkad/worldgen';
 import { LocalPlayer } from './localPlayer.ts';
 import { VEHICLES, gearAt, gearTop, specForModel } from './vehicleSpecs.ts';
@@ -320,6 +321,8 @@ export class Game {
   private readonly insidePeople = new InsidePeople();
   /** Students outside a school landmark (GEAR), in uniform in school hours. */
   private students: Students | null = null;
+  /** Students playing basketball on its courts. */
+  private basketball: BasketballGame[] = [];
   /** The building whose front door you are near: its inside is built where it stands and its doorway is open. */
   private building: Interior | null = null;
   /** Insides built lately (by building id; null = can't go in), so walking past a row of shops doesn't rebuild them. */
@@ -343,6 +346,8 @@ export class Game {
   private static readonly BASE_FOV = 62;
   /** Camera pull-back from acceleration (metres; negative = pushed in by braking). */
   private cameraLag = 0;
+  /** The camera's jolt from the last speed-breaker (dies away). */
+  private bumpJolt = 0;
   private readonly speedLines: SpeedLines;
   private readonly tyreFx = new TyreFx();
   private readonly carLights = new CarLights();
@@ -589,6 +594,16 @@ export class Game {
     this.insidePeople.hour = this.atmosphere.override ?? 12;
     this.insidePeople.update(dt, player.x, player.y, player.z);
     this.students?.update(dt, player.x, player.y, player.z, this.atmosphere.override ?? 12);
+    const quality = QUALITY[this.level];
+    for (const game of this.basketball) {
+      game.update(dt, player.x, player.z, this.atmosphere.override ?? 12, this.interior ? 0 : this.rain, quality.nearPeople);
+      // Their sounds, quieter with distance.
+      for (const s of game.sounds) {
+        const d = Math.hypot(s.x - player.x, s.y - player.y, s.z - player.z);
+        if (d < 45) this.sound.ball(s.kind, (s.kind === 'bounce' ? 0.55 : 0.8) / (1 + d / 6));
+      }
+      game.sounds.length = 0;
+    }
     building?.update(dt);
     const carried = inside && building ? building.escalatorAt(player.x, player.y, player.z) : null;
     player.conveyor.x = carried?.x ?? 0;
@@ -947,6 +962,7 @@ export class Game {
       const streetLife = this.streetLife;
       this.remotes.vehicleModels = (model) => streetLife.modelByName(model);
       this.traffic = new TrafficView(ready.traffic, this.world.terrain, (name, light) => streetLife.modelByName(name, light), (name, variant) => streetLife.paintFor(name, variant));
+      this.traffic.bumps = this.world.bumps;
       this.traffic.setRadius(settings.streetLifeRadius * 1.5);
       this.traffic.setRiderLimit(Math.floor(settings.nearPeople / 4));
       this.view3d.scene.add(this.traffic.group);
@@ -965,6 +981,9 @@ export class Game {
         this.students.setLimit(settings.nearPeople > 0 ? settings.nearPeople + 6 : 0);
         this.view3d.scene.add(this.students.group);
       }
+      // Students playing basketball on the school's courts.
+      this.basketball = school.courts.map((court, i) => new BasketballGame(court, i, GEAR_UNIFORM));
+      for (const game of this.basketball) this.view3d.scene.add(game.group);
       this.view3d.scene.add(this.waiting.group);
       this.streetLife.setRadius(settings.streetLifeRadius, settings.shadowSize > 0 ? settings.shadowRange + 10 : 0);
       this.view3d.scene.add(this.streetLife.group);
@@ -1227,6 +1246,13 @@ export class Game {
     const limit = ready.info.halfSize - EDGE_MARGIN_M;
     this.player = new LocalPlayer(physics, this.look, x, heightAt(world.terrain, x, z) + 0.3, z, limit);
     this.view3d.scene.add(this.player.avatar.object);
+    // Speed-breakers: felt under the wheels (and walked over), heard and seen in the camera.
+    const bumps = world.bumps;
+    this.player.bumpAt = (bx, bz) => (this.interior ? 0 : bumps.heightAt(bx, bz));
+    this.player.onBump = (hard) => {
+      this.sound.thump(hard);
+      this.bumpJolt = Math.max(this.bumpJolt, 0.15 + hard);
+    };
     this.timeToPlayMs = performance.now() - this.loadStarted;
     this.introLeft = INTRO_S;
     this.introAngle = this.rig.yaw + Math.PI * 0.85;
@@ -1269,7 +1295,7 @@ export class Game {
       player.update(dt, this.input.moveX, this.input.moveY, this.rig.yaw, groundAt);
       if (this.driveMesh) {
         this.driveMesh.position.set(player.x, player.y, player.z);
-        this.driveMesh.rotation.set(player.bodyPitch, player.heading, player.lean + player.bodyRoll);
+        this.driveMesh.rotation.set(player.bodyPitch + player.bumpPitch, player.heading, player.lean + player.bodyRoll);
         this.carLights.update(player.rideSpeed, player.brake, player.handbrake, this.atmosphere.night);
       }
       this.updateDriveHint();
@@ -1366,6 +1392,13 @@ export class Game {
 
       const body = player.body.collider;
       this.rig.update(player.x, player.y, player.z, dt, (ox, oy, oz, dx, dy, dz, max) => physics.castRay(ox, oy, oz, dx, dy, dz, max, body), groundAt);
+      // A speed-breaker hit: a sharp jolt of the camera that dies away.
+      if (this.bumpJolt > 0.002) {
+        const t = now / 1000;
+        camera.position.y += Math.sin(t * 52) * this.bumpJolt * 0.09;
+        camera.position.x += Math.sin(t * 37) * this.bumpJolt * 0.03;
+        this.bumpJolt *= Math.exp(-dt * 7);
+      }
       if (vehicle && kmh > 5) {
         // Road shake: a few mixed sine waves (no randomness, so it never jerks), more when sliding.
         const t = now / 1000;

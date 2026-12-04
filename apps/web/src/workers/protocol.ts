@@ -53,6 +53,8 @@ export interface ReadyMessage {
   doors: Door[];
   /** Sports pitches and courts (outline in metres; the game, the surface) for drawing their lines and goals. */
   pitches: { ring: number[]; sport: string; surface: string }[];
+  /** Speed-breakers across the smaller roads: x, y, z, the road's direction, half width (BUMP_STRIDE each). */
+  bumps: Float32Array;
 }
 
 export interface ChunkMessage {

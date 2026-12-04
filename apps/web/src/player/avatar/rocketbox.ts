@@ -375,6 +375,8 @@ export class RocketboxPerson {
   private readonly speeds = new Map<RocketboxClip, number>();
   private umbrella: THREE.Mesh | null = null;
   private umbrellaColour: number | null = null;
+  /** Where the hands reach to (world: a ball being dribbled or shot), left and right; null = the clip's own. */
+  private readonly hands: [THREE.Vector3 | null, THREE.Vector3 | null] = [null, null];
   /** A helmet while riding a two-wheeler (null = none). */
   private helmet: THREE.Mesh | null = null;
 
@@ -501,6 +503,12 @@ export class RocketboxPerson {
     const hsl = { h: 0, s: 0, l: 0 };
     this.top.colour.value.set(hex).getHSL(hsl);
     this.top.colour.value.setHSL(hsl.h, hsl.s * 0.82, hsl.l);
+  }
+
+  /** Reaches the hands to points in the world (a ball), or lets the clip move them (null). */
+  setHands(left: THREE.Vector3 | null, right: THREE.Vector3 | null): void {
+    this.hands[0] = left;
+    this.hands[1] = right;
   }
 
   /** Dyes the bottom (trousers or skirt) a colour, or back to their own (null). */
@@ -669,6 +677,7 @@ export class RocketboxPerson {
     this.air += ((riding === null && !grounded ? 1 : 0) - this.air) * Math.min(1, dt * 9);
     if (this.air > 0.01) this.jumpPose(this.air);
     if (riding === 'stand') this.handlebarPose();
+    if (riding === null) this.hands.forEach((target, i) => target && this.arms[i] && reach(this.root, [this.arms[i]], [target]));
     if (riding === 'seat' && feet) reach(this.root, this.legs, feet);
     if (riding === 'seat' && grips) {
       this.leanTo(grips);
