@@ -7,6 +7,7 @@ import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { HeightFogPass } from './heightFog.ts';
 import { DepthRenderPass, WetReflectionPass } from './ssr.ts';
+import { HeatHazePass, MotionBlurPass } from './enginePost.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
@@ -312,6 +313,9 @@ export class Game {
   private heightFog: HeightFogPass | null = null;
   /** Screen-space reflections on wet ground (High). */
   private wetReflections: WetReflectionPass | null = null;
+  /** Unreal-style heat haze and camera motion blur (High). */
+  private heatHaze: HeatHazePass | null = null;
+  private motionBlur: MotionBlurPass | null = null;
 
   private cinemaKmh = 0;
   /** The debug overlay's time slider (null = the game's own running day). */
@@ -1296,6 +1300,13 @@ export class Game {
     const size = this.view3d.renderer.getDrawingBufferSize(this.ssrSize);
     {
       const a = this.atmosphere;
+      const day = (1 - a.night) * THREE.MathUtils.smoothstep(sunDir.y, 0.03, 0.25);
+      // Heat shimmer: dry, sunny early afternoon (strongest about 13:00–15:30), not after rain.
+      const hour = a.override ?? 12;
+      const hot = THREE.MathUtils.smoothstep(hour, 11, 13) * (1 - THREE.MathUtils.smoothstep(hour, 15.5, 17.5));
+      const ground = this.world?.terrain;
+      this.heatHaze?.set(camera, ground ? heightAt(ground, camera.position.x, camera.position.z) : camera.position.y - 2, this.interior ? 0 : hot * day * (1 - this.wetness) * (1 - a.mist), (now / 1000) % 1000);
+      this.motionBlur?.set(camera, this.photo ? 0 : 0.5);
       // Colour grading by the time of day: golden hour warm, blue hour cool, night teal and sodium.
       const elevation = sunDir.y;
       const golden = THREE.MathUtils.smoothstep(elevation, -0.02, 0.04) * (1 - THREE.MathUtils.smoothstep(elevation, 0.12, 0.3));
@@ -1313,9 +1324,7 @@ export class Game {
       const sky = this.atmosphere.sky.uniforms;
       const a = this.atmosphere;
       const density = this.interior ? 0 : 0.0018 + 0.0045 * a.mist + 0.0032 * this.rain + 0.0007 * a.night;
-      // Only one pass may read the scene's depth after it is drawn (the next one would draw into
-      // that very buffer): while wet roads mirror the street the scene's own fog does the haze.
-      fog.enabled = density > 0 && !this.wetReflections?.enabled;
+      fog.enabled = density > 0;
       fog.set(camera, sunDir, sky.uHorizon.value, this.fogSun.copy(sky.uSunColor.value).multiplyScalar(1.3 * (1 - a.night * 0.85)), density, heightAt(terrain, camera.position.x, camera.position.z) - 3);
     }
   }
@@ -1332,6 +1341,8 @@ export class Game {
       this.cinema = null;
       this.heightFog = null;
       this.wetReflections = null;
+      this.heatHaze = null;
+      this.motionBlur = null;
 
       return;
     }
@@ -1350,6 +1361,12 @@ export class Game {
     // The fog, then heat shimmer through it.
     this.heightFog = new HeightFogPass(scenePass);
     composer.addPass(this.heightFog);
+    // Heat shimmer through the fog, then camera motion blur (before the glow, so bright streaks
+    // bloom like a real camera's).
+    this.heatHaze = new HeatHazePass(scenePass);
+    composer.addPass(this.heatHaze);
+    this.motionBlur = new MotionBlurPass(scenePass);
+    composer.addPass(this.motionBlur);
     // Ambient occlusion: the soft darkening where walls meet the ground, in corners and under
     // cars, which is most of what makes a scene look solid instead of flat.
     const ao = new GTAOPass(scene, camera, size.x, size.y);

@@ -1,17 +1,52 @@
 import * as THREE from 'three';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 /**
- * Draws the scene and remembers which depth picture it went into, so later passes (the height
- * fog, the wet-road reflections) read the scene's depth whichever buffer they are handed.
+ * Draws the scene, then copies its depth into a texture of its own, so later passes (the height
+ * fog, the wet-road reflections, heat haze, motion blur) can all read the scene's depth: the
+ * composer swaps between two buffers, and a later pass drawing into the one that held the depth
+ * would otherwise wipe it while another is reading it.
  */
 export class DepthRenderPass extends RenderPass {
-  depth: THREE.DepthTexture | null = null;
+  /** The scene's depth (0–1, as the depth buffer has it), for this frame. */
+  depth: THREE.Texture | null = null;
+  private readonly copy = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  private readonly quad = new FullScreenQuad(
+    new THREE.ShaderMaterial({
+      uniforms: { tDepth: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDepth; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(tDepth, vUv).r, 0.0, 0.0, 1.0); }',
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
+
+  override setSize(width: number, height: number): void {
+    this.copy.setSize(width, height);
+  }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean): void {
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
-    this.depth = (this.renderToScreen ? null : readBuffer.depthTexture) as THREE.DepthTexture | null;
+    const depth = this.renderToScreen ? null : readBuffer.depthTexture;
+    if (!depth) {
+      this.depth = null;
+      return;
+    }
+    if (this.copy.width !== readBuffer.width || this.copy.height !== readBuffer.height) this.copy.setSize(readBuffer.width, readBuffer.height);
+    (this.quad.material as THREE.ShaderMaterial).uniforms.tDepth.value = depth;
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.copy);
+    this.quad.render(renderer);
+    renderer.setRenderTarget(before);
+    this.depth = this.copy.texture;
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this.copy.dispose();
+    this.quad.dispose();
   }
 }
 

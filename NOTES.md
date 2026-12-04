@@ -31,7 +31,10 @@ The owner can no longer use the model that did most of this work, so this sectio
 
 - **Time-of-day colour grading** (cinema pass, `uGain`/`uLift`): golden hour warm, blue hour cool, night teal shadows with warm lights. Checked in game at dusk.
 - The camera's matrices are refreshed before the depth effects read them (they were a frame late, so fog and reflections lagged when the camera turned).
-- **Tried and taken out:** contact shadows (about 4 ms a frame for little visible gain), heat haze and camera motion blur. A pass that reads the scene's depth must not run after another one, because the second draws into the very buffer that holds the depth (the composer swaps between two). To bring them back: copy the depth into its own texture after the scene is drawn, then any number of passes can read it. Until then, the height fog steps aside while the wet-road reflections are on.
+- **The scene's depth is copied** into its own texture right after the scene is drawn (`DepthRenderPass`), so any number of passes can read it (before, a second pass drew into the buffer holding the depth while it was being read).
+- **Heat haze** (`enginePost.ts`): on a dry, sunny early afternoon (about 13:00–15:30) the air over far ground and just above the horizon shimmers. **Camera motion blur**: turning the camera fast smears the world, reprojected from last frame's view; you and your car (near the camera) stay sharp; off in photo mode. Checked in game: a fast turn blurs the street, the player stays sharp.
+- Fog and the wet-road reflections now run together (in rain the road mirrors you, cars and their lights through the haze). High runs about 11.6 ms a frame on the Mac with everything on.
+- Contact shadows were tried and left out (about 4 ms a frame for little visible gain).
 
 - The owner asked for Unity/Unreal; we agreed to stay in the browser (the plan's rule: opens from a link on a phone; Unreal no longer makes browser games, a Unity port would be a full rewrite and heavy on phones) and add what those engines are known for.
 - Already there: MSAA, ACES tone mapping, GTAO ambient occlusion (half size), Unreal-style bloom (quarter size), sun shafts, lens flare and dirt, chromatic fringe, vignette, film grain, speed blur, depth of field in photo mode.
