@@ -91,9 +91,10 @@ async function load(url: string): Promise<void> {
       water,
       props,
       places: pack.places,
-      // More routes in bigger areas, so the streets near you stay as busy.
-      traffic: buildTrafficRoutes(pack, Math.min(420, Math.round(70 * (pack.halfSize / 600) ** 2))),
-      walkers: buildWalkRoutes(pack, Math.min(900, Math.round(160 * (pack.halfSize / 600) ** 2))),
+      // More routes in bigger areas, so the streets near you stay as busy (Bengaluru-busy:
+      // about half as many again as before, 2026-12-04).
+      traffic: buildTrafficRoutes(pack, Math.min(640, Math.round(108 * (pack.halfSize / 600) ** 2))),
+      walkers: buildWalkRoutes(pack, Math.min(1400, Math.round(245 * (pack.halfSize / 600) ** 2))),
       doors: world.doors,
       pitches: pack.areas.filter((a) => a.kind === 'pitch').map((a) => ({ ring: a.ring.map((v) => v / 10), sport: a.sport ?? '', surface: a.surface ?? '' })),
       bumps,

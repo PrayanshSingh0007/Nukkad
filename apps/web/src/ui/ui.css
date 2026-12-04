@@ -1187,3 +1187,103 @@ button {
   box-shadow: 0 0 10px rgba(255, 190, 60, 0.9);
   color: #8a5a00;
 }
+
+/* The car's controls either side of the speedometer: turn signals, hazards, cruise, lights. */
+.dash {
+  position: fixed;
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.dashLeft {
+  right: calc(50% + 88px);
+  flex-direction: row-reverse;
+}
+
+.dashRight {
+  left: calc(50% + 88px);
+}
+
+.dashButton {
+  min-width: 46px;
+  height: 46px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid var(--edge, rgba(255, 255, 255, 0.14));
+  background: rgba(10, 13, 19, 0.78);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: color 0.12s ease-out, box-shadow 0.12s ease-out, transform 0.1s ease-out;
+}
+
+.dashButton:active {
+  transform: scale(0.96);
+}
+
+.dashButton small {
+  font-size: 8px;
+  letter-spacing: 0.6px;
+  opacity: 0.7;
+}
+
+.dashButton strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dashButton.armed {
+  color: #fff;
+}
+
+.dashButton.signal.lit {
+  color: #3dff7a;
+  box-shadow: 0 0 16px rgba(61, 255, 122, 0.55), inset 0 0 0 1px rgba(61, 255, 122, 0.6);
+}
+
+.dashButton.hazard {
+  color: #ff5a4a;
+  opacity: 0.75;
+}
+
+.dashButton.hazard.lit {
+  opacity: 1;
+  box-shadow: 0 0 16px rgba(255, 90, 74, 0.6), inset 0 0 0 1px rgba(255, 90, 74, 0.7);
+}
+
+.dashButton.cruise.armed {
+  color: #4fd1ff;
+  box-shadow: inset 0 0 0 1px rgba(79, 209, 255, 0.6);
+}
+
+.dashButton.lights.armed {
+  color: #ffe27a;
+}
+
+@media (max-width: 520px) {
+  .dashLeft {
+    right: calc(50% + 80px);
+  }
+  .dashRight {
+    left: calc(50% + 80px);
+  }
+  .dashButton {
+    min-width: 40px;
+    height: 40px;
+    padding: 0 6px;
+  }
+  .dashButton.lights {
+    display: none;
+  }
+}

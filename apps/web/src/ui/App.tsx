@@ -5,6 +5,8 @@ import { saveLook } from '../player/avatar/lookStore.ts';
 import { AvatarPanel } from './AvatarPanel.tsx';
 import { PlacesPanel } from './PlacesPanel.tsx';
 import { Speedometer } from './Speedometer.tsx';
+import { DashControls } from './DashControls.tsx';
+import type { Dash } from '../game/game.ts';
 import { MiniMap } from './MiniMap.tsx';
 import { BigMap } from './BigMap.tsx';
 import { LoadingScreen } from './LoadingScreen.tsx';
@@ -70,6 +72,7 @@ export function App({ game, initialLook, roomId }: Props) {
     return () => window.removeEventListener('keydown', key);
   }, []);
   const [speed, setSpeed] = useState<{ v: number; max: number; label: string } | null>(null);
+  const [dash, setDash] = useState<Dash | null>(null);
   const [toast, setToast] = useState('');
   const [status, setStatus] = useState<GameStatus>({ phase: 'loading', message: 'Starting…' });
   const [look, setLook] = useState(initialLook);
@@ -89,6 +92,7 @@ export function App({ game, initialLook, roomId }: Props) {
     game.onToast = setToast;
     game.onLift = setLift;
     game.onSpeed = (v, max, label) => setSpeed(max > 0 ? { v, max, label } : null);
+    game.onDash = setDash;
     // The room is moving: show who is taking everyone where, then load the new place.
     game.onTravel = (place, by) => {
       setPlacesOpen(false);
@@ -163,6 +167,9 @@ export function App({ game, initialLook, roomId }: Props) {
       {status.phase === 'playing' && !panelOpen && !mapOpen && !photo && <StreetBanner game={game} />}
       {status.phase === 'playing' && mapOpen && <BigMap game={game} onClose={() => setMapOpen(false)} />}
       {status.phase === 'playing' && speed && !photo && <Speedometer speed={speed.v} max={speed.max} label={speed.label} />}
+      {status.phase === 'playing' && speed && !photo && dash?.driving && (
+        <DashControls dash={dash} onSignal={(side) => game.signal(side)} onHazards={() => game.hazards()} onCruise={() => game.toggleCruise()} onLights={() => game.toggleHeadlights()} />
+      )}
       {status.phase === 'playing' && !panelOpen && !photo && lift && (
         <div className="liftPanel" role="group" aria-label="Lift">
           <div className="liftTitle">

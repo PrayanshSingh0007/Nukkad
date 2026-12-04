@@ -53,12 +53,16 @@ const BRAKE = new THREE.Color(7, 0.45, 0.28);
 const TAIL = new THREE.Color(1.4, 0.1, 0.06);
 const REVERSE = new THREE.Color(3, 3, 3.2);
 const HEAD = new THREE.Color(3.2, 3.0, 2.6);
+const AMBER = new THREE.Color(4.2, 1.9, 0.25);
 
 export class CarLights {
   readonly group = new THREE.Group();
   private tail: Lamp | null = null;
   private reverse: Lamp | null = null;
   private head: Lamp | null = null;
+  /** Turn signals: the left pair (front and back corner) and the right pair. */
+  private left: Lamp | null = null;
+  private right: Lamp | null = null;
   /** The headlights' light in rainy or misty air. */
   private cones: THREE.Group | null = null;
 
@@ -77,31 +81,43 @@ export class CarLights {
     this.reverse = lamps(xs.flatMap((x) => [x * 0.6, tailY - 0.08, back]), 0.17);
     this.head = lamps(xs.flatMap((x) => [x * 0.95, headY, front]), single ? 0.28 : 0.34);
     this.cones = headlightConePair(xs.map((x) => new THREE.Vector3(x * 0.95, headY, front)));
-    this.group.add(this.tail.points, this.reverse.points, this.head.points, this.cones);
+    // Turn signals at the corners (on a two-wheeler: either side of its lamps).
+    const side = single ? 0.22 : halfW * 0.93;
+    this.left = lamps([-side, headY, front + 0.03, -side, tailY, back - 0.03], 0.16);
+    this.right = lamps([side, headY, front + 0.03, side, tailY, back - 0.03], 0.16);
+    this.left.material.color.copy(AMBER);
+    this.right.material.color.copy(AMBER);
+    this.group.add(this.tail.points, this.reverse.points, this.head.points, this.cones, this.left.points, this.right.points);
     parent.add(this.group);
   }
 
   detach(): void {
     this.group.removeFromParent();
-    for (const l of [this.tail, this.reverse, this.head]) {
+    for (const l of [this.tail, this.reverse, this.head, this.left, this.right]) {
       l?.points.geometry.dispose();
       l?.material.dispose();
     }
     this.group.clear();
-    this.tail = this.reverse = this.head = null;
+    this.tail = this.reverse = this.head = this.left = this.right = null;
     this.cones = null;
   }
 
-  /** `speed` m/s (negative = backwards), `brake` 0–1, night 0–1. */
-  update(speed: number, brake: number, handbrake: boolean, night: number): void {
+  /**
+   * `speed` m/s (negative = backwards), `brake` 0–1, night 0–1; `left` / `right` = that turn
+   * signal lit right now (blinking is the caller's); `headlights` = on, off, or null (by night).
+   */
+  update(speed: number, brake: number, handbrake: boolean, night: number, left = false, right = false, headlights: boolean | null = null): void {
     if (!this.tail || !this.reverse || !this.head) return;
+    if (this.left) this.left.points.visible = left;
+    if (this.right) this.right.points.visible = right;
+    const lit = headlights ?? night > 0.3;
     const braking = handbrake || brake > 0.05;
-    this.tail.points.visible = braking || night > 0.3;
+    this.tail.points.visible = braking || lit;
     this.tail.material.color.copy(braking ? BRAKE : TAIL);
     this.reverse.points.visible = speed < -0.3 && !braking;
     this.reverse.material.color.copy(REVERSE);
-    this.head.points.visible = night > 0.3;
+    this.head.points.visible = lit;
     this.head.material.color.copy(HEAD);
-    if (this.cones) this.cones.visible = night > 0.3 && headlightsVisible();
+    if (this.cones) this.cones.visible = lit && night > 0.15 && headlightsVisible();
   }
 }

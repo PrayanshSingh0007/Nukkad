@@ -524,6 +524,32 @@ export class Sound {
     window.setTimeout(() => parts.forEach((node) => node.disconnect()), 700);
   }
 
+  /** The turn signal relay inside the car: a dry click, `on` (tick) a touch higher than off (tock). */
+  tick(on: boolean): void {
+    const context = this.context;
+    if (!context || !this.master || this.muted) return;
+    const now = context.currentTime;
+    const osc = context.createOscillator();
+    osc.type = 'square';
+    osc.frequency.value = on ? 2300 : 1700;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = on ? 2600 : 1900;
+    filter.Q.value = 3;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.05, now + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.025);
+    osc.connect(filter).connect(gain).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.03);
+    osc.onended = () => {
+      osc.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
   /** Hitting something in a vehicle: a heavy thud and a crunch of metal and plastic. `hard` 0–1. */
   crash(hard: number): void {
     this.thump(Math.min(1, 0.5 + hard));

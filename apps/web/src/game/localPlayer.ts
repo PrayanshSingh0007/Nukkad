@@ -50,6 +50,12 @@ export class LocalPlayer {
   get turnRate(): number {
     return this.yawVelocity;
   }
+  /**
+   * Cruise control: the speed held (m/s), or null. Braking or the handbrake switch it off; the
+   * accelerator overrides it, and letting go keeps the new speed if it is higher.
+   */
+  cruise: number | null = null;
+  private cruiseOverride = false;
   /** 0 dry … 1 soaked road (less grip, longer braking). Set by the game. */
   wet = 0;
   /** Called when you hit something hard: how hard, 0–1. */
@@ -117,6 +123,7 @@ export class LocalPlayer {
     this.bodyPitchSpeed = 0;
     this.bodyRollSpeed = 0;
     this.lastRise = 0;
+    this.cruise = null;
     this.heaveSpeed = 0;
     this.pitchSpeed = 0;
     this.bodyRoll = 0;
@@ -266,8 +273,21 @@ export class LocalPlayer {
    * - with the handbrake the rear lets go: it rotates more and slides, and sliding scrubs speed.
    */
   private rideStep(vehicle: VehicleSpec, moveX: number, moveY: number, groundAt: (x: number, z: number) => number): void {
-    const throttle = moveY;
+    let throttle = moveY;
     const before = this.rideSpeed;
+    if (this.cruise !== null) {
+      if (moveY < -0.05 || this.handbrake || before < 1) {
+        this.cruise = null;
+        this.cruiseOverride = false;
+      } else if (moveY > 0.05) this.cruiseOverride = true;
+      else {
+        if (this.cruiseOverride) this.cruise = Math.max(this.cruise, before);
+        this.cruiseOverride = false;
+        // Just enough throttle to hold it (it eases off when going faster, downhill it coasts).
+        throttle = Math.max(0, Math.min(1, (this.cruise - before) * 0.7 + 0.12));
+        if (before > this.cruise + 0.5) throttle = 0;
+      }
+    }
     const speed = Math.abs(before);
     const quickness = 8 - 4 * Math.min(1, speed / 40);
     this.steerInput += (moveX - this.steerInput) * Math.min(1, STEP_S * quickness);

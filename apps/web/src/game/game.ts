@@ -238,6 +238,17 @@ const SPLASH_VIEW = new THREE.Vector2();
 /** The rim light colour handed to the realistic people each frame (reused). */
 const PEOPLE_RIM = new THREE.Color();
 
+/** The dashboard: turn signals (and whether they are lit this instant), cruise speed, headlights. */
+export interface Dash {
+  indicator: 'left' | 'right' | 'hazard' | null;
+  blink: boolean;
+  /** km/h, or null when off. */
+  cruise: number | null;
+  /** On, off, or null = automatic. */
+  headlights: boolean | null;
+  driving: boolean;
+}
+
 export class Game {
   private readonly view3d: GameScene;
   private readonly input: PlayerInput;
@@ -346,6 +357,17 @@ export class Game {
   private static readonly BASE_FOV = 62;
   /** Camera pull-back from acceleration (metres; negative = pushed in by braking). */
   private cameraLag = 0;
+  /** Turn signals (or hazards) on the vehicle you drive, and their blink. */
+  private indicator: 'left' | 'right' | 'hazard' | null = null;
+  private blinkClock = 0;
+  private blinkOn = false;
+  /** How far you have turned the way you signalled (the stalk clicks off after the turn). */
+  private signalTurned = 0;
+  /** Headlights: on, off, or null = by themselves at dusk. */
+  private headlights: boolean | null = null;
+  /** The dashboard's lamps and buttons (turn signals, cruise, headlights). */
+  onDash: ((dash: Dash) => void) | null = null;
+  private dashShown = '';
   /** The camera's jolt from the last speed-breaker (dies away). */
   private bumpJolt = 0;
   private readonly speedLines: SpeedLines;
@@ -408,6 +430,14 @@ export class Game {
       this.sound.unlock();
       if (event.code === 'KeyH' && !event.repeat) this.setHorn(true);
       if (event.code === 'KeyE' || event.code === 'KeyF') this.toggleDrive();
+      // In a vehicle: Z / C turn signals, X hazards, V cruise control, L headlights.
+      if (!event.repeat) {
+        if (event.code === 'KeyZ') this.signal('left');
+        if (event.code === 'KeyC') this.signal('right');
+        if (event.code === 'KeyX') this.hazards();
+        if (event.code === 'KeyV') this.toggleCruise();
+        if (event.code === 'KeyL') this.toggleHeadlights();
+      }
       // In a lift the number keys pick floors (the screen's panel handles them), not emotes.
       const emote = ({ Digit1: 'wave', Digit2: 'dance', Digit3: 'sit', Digit4: 'talk' } as Record<string, Emote>)[event.code];
       if (emote && !this.liftShown) this.doEmote(emote);
@@ -846,6 +876,64 @@ export class Game {
     if (!model.geometry.boundingBox) model.geometry.computeBoundingBox();
     if (model.geometry.boundingBox) this.carLights.attach(mesh, model.geometry.boundingBox, spec.leans === true);
     this.onRiding?.(true);
+  }
+
+  /** The left or right turn signal on (or off again); from hazards it switches to that side. */
+  signal(side: 'left' | 'right'): void {
+    if (!this.player?.vehicle) return;
+    this.indicator = this.indicator === side ? null : side;
+    this.signalTurned = 0;
+    this.blinkClock = 0;
+  }
+
+  /** Hazard lights on or off. */
+  hazards(): void {
+    if (!this.player?.vehicle) return;
+    this.indicator = this.indicator === 'hazard' ? null : 'hazard';
+    this.blinkClock = 0;
+  }
+
+  /** Cruise control: hold the speed you are going (from 15 km/h), or switch it off. */
+  toggleCruise(): void {
+    const player = this.player;
+    if (!player?.vehicle) return;
+    if (player.cruise !== null) {
+      player.cruise = null;
+      this.onToast?.('Cruise control off');
+    } else if (player.rideSpeed > 15 / 3.6) {
+      player.cruise = player.rideSpeed;
+      this.onToast?.(`Cruise control: ${Math.round(player.rideSpeed * 3.6)} km/h — brake to switch off`);
+    } else this.onToast?.('Cruise control works from 15 km/h');
+  }
+
+  /** Headlights: by themselves → on → off → by themselves. */
+  toggleHeadlights(): void {
+    if (!this.player?.vehicle) return;
+    this.headlights = this.headlights === null ? true : this.headlights ? false : null;
+    this.onToast?.(this.headlights === null ? 'Headlights: automatic' : this.headlights ? 'Headlights on' : 'Headlights off');
+  }
+
+  /** Turn signals blink (with the relay's tick) and click off once you have made the turn. */
+  private updateSignals(dt: number): void {
+    const player = this.player;
+    if (!player?.vehicle) {
+      this.indicator = null;
+      return;
+    }
+    if (this.indicator === 'left' || this.indicator === 'right') {
+      // Heading grows turning left.
+      const turned = player.turnRate * dt * (this.indicator === 'left' ? -1 : 1);
+      this.signalTurned = Math.max(0, this.signalTurned + turned);
+      if (this.signalTurned > 0.6 && Math.abs(player.turnRate) < 0.06) this.indicator = null;
+    }
+    if (!this.indicator) {
+      this.blinkOn = false;
+      return;
+    }
+    this.blinkClock += dt;
+    const on = this.blinkClock % 0.72 < 0.38;
+    if (on !== this.blinkOn) this.sound.tick(on);
+    this.blinkOn = on;
   }
 
   /** The horn (H key or the Horn button), on anything you ride or drive. Only you hear it for now. */
@@ -1301,7 +1389,9 @@ export class Game {
       if (this.driveMesh) {
         this.driveMesh.position.set(player.x, player.y, player.z);
         this.driveMesh.rotation.set(player.bodyPitch + player.bumpPitch, player.heading, player.lean + player.bodyRoll);
-        this.carLights.update(player.rideSpeed, player.brake, player.handbrake, this.atmosphere.night);
+        this.updateSignals(dt);
+        const lit = this.blinkOn;
+        this.carLights.update(player.rideSpeed, player.brake, player.handbrake, this.atmosphere.night, lit && (this.indicator === 'left' || this.indicator === 'hazard'), lit && (this.indicator === 'right' || this.indicator === 'hazard'), this.headlights);
       }
       this.updateDriveHint();
       const riding = player.vehicle;
@@ -1348,6 +1438,12 @@ export class Game {
         if (v) this.onSpeed?.(player.rideSpeed, v.maxSpeed, v.label);
         else if (this.lastSpeedShown) this.onSpeed?.(0, 0, '');
         this.lastSpeedShown = v !== null;
+        const dash: Dash = { indicator: v ? this.indicator : null, blink: this.blinkOn, cruise: v && player.cruise !== null ? Math.round(player.cruise * 3.6) : null, headlights: this.headlights, driving: !!v };
+        const key = JSON.stringify(dash);
+        if (key !== this.dashShown) {
+          this.dashShown = key;
+          this.onDash?.(dash);
+        }
       }
       streamer.update(player.x, player.z, forwardX, forwardZ);
       this.sendClock += dt;

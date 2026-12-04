@@ -27,6 +27,16 @@ The owner can no longer use the model that did most of this work, so this sectio
 4. **Speed feel extras** the owner would like: skid marks, tyre smoke, real motion blur.
 5. **Roads:** lane markings on flyover decks; smoother junctions.
 
+## Car controls and busier streets (2026-12-04)
+
+- **Turn signals** (Z left, C right, or the ◀ ▶ buttons by the speedometer): amber lamps at the car's four corners blink about 1.4 times a second, with the relay's tick-tock (`Sound.tick`), and the arrow on the dash blinks green. Like a real stalk, a signal clicks off by itself once you have turned about 35° that way and straightened up.
+- **Hazards** (X or ▲): all four blink.
+- **Cruise control** (V or the CRUISE button, from 15 km/h): holds the speed you were going (`LocalPlayer.cruise`); braking or the handbrake switches it off; the accelerator overrides it and, let go, it keeps the new speed if higher. Over a bump or up a slope it drops and pulls back up by itself.
+- **Headlights** (L or LIGHTS): automatic (at dusk), on, off.
+- The dash buttons (`ui/DashControls.tsx`) show either side of the speedometer while you drive (on a phone the LIGHTS button is left out for room).
+- **Busier streets**: about half as many traffic routes and walking routes again (up to 640 and 1,400 in big areas), and more of the detailed people near you (12 on High, 5 on Medium).
+- Checked in game: cruise set at 42 km/h, held, dipped over a bump and recovered; the left signal blinking on the car and the dash. Not checked: performance with the busier streets on a phone; the signal clicking off after a real turn (logic only).
+
 ## Driving feel (2026-12-04)
 
 - **Weight transfer on springs** (`LocalPlayer.rideStep`): the body's pitch and roll are damped springs now, not a plain lag. Braking hard the nose dives (about 4° from 60 km/h), under power it squats, in a turn it rolls out (about 5° at 50 km/h); when the load comes off it rocks back and settles.
