@@ -375,6 +375,12 @@ export class RocketboxPerson {
   private readonly speeds = new Map<RocketboxClip, number>();
   private umbrella: THREE.Mesh | null = null;
   private umbrellaColour: number | null = null;
+  /**
+   * The limbs' rest pose: put back every frame before the clip plays, because a clip leaves some
+   * bones alone (the forearms in standing clips), and a hand placed by IK (an umbrella's handle,
+   * a ball, a handlebar) would otherwise stay bent and twist the arm after it lets go.
+   */
+  private readonly restPose: [THREE.Bone, THREE.Quaternion][] = [];
   /** Where the hands reach to (world: a ball being dribbled or shot), left and right; null = the clip's own. */
   private readonly hands: [THREE.Vector3 | null, THREE.Vector3 | null] = [null, null];
   /** A helmet while riding a two-wheeler (null = none). */
@@ -415,6 +421,7 @@ export class RocketboxPerson {
       if (arm.every(Boolean)) this.arms.push({ upper: arm[0] as THREE.Bone, lower: arm[1] as THREE.Bone, end: arm[2] as THREE.Bone });
       if (leg.every(Boolean)) this.legs.push({ upper: leg[0] as THREE.Bone, lower: leg[1] as THREE.Bone, end: leg[2] as THREE.Bone });
     }
+    for (const limb of [...this.arms, ...this.legs]) for (const b of [limb.upper, limb.lower, limb.end]) this.restPose.push([b, b.quaternion.clone()]);
     this.spine = bone('Bip01_Spine1');
     this.pelvis = bone('Bip01_Pelvis');
     this.neck = bone('Bip01_Neck');
@@ -663,6 +670,7 @@ export class RocketboxPerson {
     const natural = this.speeds.get(clip) ?? CLIP_SPEED[clip];
     const action = this.actions.get(clip);
     if (action) action.timeScale = natural ? THREE.MathUtils.clamp(speed / natural, 0.6, 1.6) : 1;
+    for (const [b, q] of this.restPose) b.quaternion.copy(q);
     this.mixer.update(dt);
     // Seated on a vehicle: the hips at the same height as every vehicle's seat expects (0.52 m
     // above the rider's origin; the chair clip sits a little higher).

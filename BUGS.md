@@ -86,16 +86,16 @@ Template:
 - Expected / actual: a 4-floor school / about 2 floors show; the rest is under the ground.
 - Notes: `appendBuilding` stands every building on the lowest ground under its outline and buries the uphill side (6.5 m at GEAR). Fixed: `addFloorsForSlope` (worldgen `buildings/slope.ts`, run in `prepareWorld` before the mesh, doors and props) adds the storeys a slope uncovers to homes, flats, offices, schools and other civic buildings (at most half as many again); factories, sheds, malls and temples are left cut into the slope. Doors now count only the floors above their own ground (`Door.floors`) and carry the storey height (`Door.storey`), so walk-in insides fit under the roof on any slope. Checked in game: GEAR (4 floors from the road), a 4-floor block on a 15 % slope from its street and inside it (lift, stairs to the roof).
 
+## Fixed
+
 ### B-035 The player's arm stretched up into the sky after rain stopped
 - Type: wrong behaviour (visual)
-- Status: open
+- Status: fixed (2026-12-04)
 - Found: 2026-12-04, laptop, built-in browser
 - Steps to reproduce:
   1. Open with `?rain=1` so the umbrella opens. 2. From the console set `nukkad.rainOverride = 0; nukkad.rain = 0` (rain off at once).
 - Expected / actual: the umbrella closes and the arm drops / the right arm stays reaching up, stretched metres long.
-- Notes: seen once while testing, when rain was cut off instantly by code; not yet checked with rain easing off normally. Suspect the umbrella hold (`holdUmbrella`, IK on the arm) leaving the arm bones in a bad state when it stops.
-
-## Fixed
+- Notes: the standing and walking clips don't move the forearm, so the bend the umbrella hold put in it by IK was never undone, and the arm stayed bent and twisted after the umbrella closed (the same could happen after a basketball shot or getting off a vehicle). Fix: every person's arm and leg bones go back to their rest pose each frame before the clip plays (`RocketboxPerson.restPose`), so IK always starts fresh. Checked in game: hand at the umbrella handle in rain, back by the side when the rain stopped.
 
 ### B-032 Realistic people glided forward and snapped back every step
 - Type: looks wrong
