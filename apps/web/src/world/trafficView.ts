@@ -214,7 +214,8 @@ export class TrafficView {
     const on = night > 0.15;
     this.heads.visible = this.tails.visible = this.beams.visible = on;
     this.headMaterial.opacity = this.tailMaterial.opacity = Math.min(1, night * 1.3);
-    this.beamMaterial.opacity = night * (0.32 + 0.3 * rain);
+    // (Gentler in rain than it was: the wet road now mirrors the headlamps themselves.)
+    this.beamMaterial.opacity = night * (0.28 + 0.08 * rain);
     this.wet.setLevel(night, rain);
     this.rain = rain;
     this.exhaust.setLight(EXHAUST_LIGHT.setScalar(1 - 0.72 * night));

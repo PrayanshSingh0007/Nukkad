@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import type { DepthRenderPass } from './ssr.ts';
 
 /**
  * Exponential height fog with sun inscattering, the way Unreal's "Exponential Height Fog" works:
@@ -61,13 +62,18 @@ const SHADER = {
 };
 
 export class HeightFogPass extends ShaderPass {
-  constructor() {
+  private readonly source: DepthRenderPass;
+
+  constructor(source: DepthRenderPass) {
     super(SHADER);
+    this.source = source;
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean): void {
-    this.uniforms.tDepth.value = readBuffer.depthTexture;
-    this.enabled = readBuffer.depthTexture !== null;
+    this.uniforms.tDepth.value = this.source.depth;
+    if (!this.source.depth) {
+      this.uniforms.tDepth.value = readBuffer.depthTexture;
+    }
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
   }
 

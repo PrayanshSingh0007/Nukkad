@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { HeightFogPass } from './heightFog.ts';
+import { DepthRenderPass, WetReflectionPass } from './ssr.ts';
+import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
 import type { AvatarLook } from '@nukkad/shared';
@@ -304,6 +305,8 @@ export class Game {
   private cinema: ShaderPass | null = null;
   /** Unreal-style height fog (High). */
   private heightFog: HeightFogPass | null = null;
+  /** Screen-space reflections on wet ground (High). */
+  private wetReflections: WetReflectionPass | null = null;
   private cinemaKmh = 0;
   /** The debug overlay's time slider (null = the game's own running day). */
   private hourSlider: number | null = null;
@@ -1168,6 +1171,7 @@ export class Game {
     camera.layers.enable(1); // layer 1 = the shadow-only copies of nearby trees
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
+    sun.shadow.radius = SOFT_SHADOW_RADIUS; // a soft penumbra (16-tap filter, softShadows.ts)
     // Materials must be rebuilt once to start (or stop) reading shadows.
     this.view3d.scene.traverse((object) => {
       const material = (object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
@@ -1263,6 +1267,7 @@ export class Game {
 
   /** Where the sun is on screen and how fast you go, for the cinema pass. */
   private readonly fogSun = new THREE.Color();
+  private readonly ssrSize = new THREE.Vector2();
 
   private updateCinema(now: number): void {
     const u = this.cinema?.uniforms;
@@ -1280,6 +1285,8 @@ export class Game {
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
     u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));
+    const size = this.view3d.renderer.getDrawingBufferSize(this.ssrSize);
+    this.wetReflections?.set(camera, size.x, size.y, this.interior ? 0 : Math.min(1, this.wetness * 1.2), (now / 1000) % 1000);
     // The height fog: a light city haze (thicker in morning mist, rain, and the night's smog),
     // thinning upwards from the ground under the camera; none indoors.
     const fog = this.heightFog;
@@ -1304,6 +1311,7 @@ export class Game {
       this.composer = null;
       this.cinema = null;
       this.heightFog = null;
+      this.wetReflections = null;
       return;
     }
     if (this.composer) return;
@@ -1313,8 +1321,12 @@ export class Game {
     // The scene's depth too, for the height fog.
     target.depthTexture = new THREE.DepthTexture(size.x, size.y);
     const composer = new EffectComposer(renderer, target);
-    composer.addPass(new RenderPass(scene, camera));
-    this.heightFog = new HeightFogPass();
+    const scenePass = new DepthRenderPass(scene, camera);
+    composer.addPass(scenePass);
+    // Wet roads mirror the street (screen-space reflections), then the height fog.
+    this.wetReflections = new WetReflectionPass(scenePass);
+    composer.addPass(this.wetReflections);
+    this.heightFog = new HeightFogPass(scenePass);
     composer.addPass(this.heightFog);
     // Ambient occlusion: the soft darkening where walls meet the ground, in corners and under
     // cars, which is most of what makes a scene look solid instead of flat.

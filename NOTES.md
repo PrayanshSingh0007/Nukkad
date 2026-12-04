@@ -34,6 +34,10 @@ The owner can no longer use the model that did most of this work, so this sectio
 - **New: exponential height fog with sun inscattering** (`game/heightFog.ts`, like Unreal's Exponential Height Fog), from the scene's depth (the composer's target now has a depth texture): thickest near the ground under the camera, thinning upwards (1/e at about 55 m), warm towards the sun, thicker in morning mist, rain and the night's smog, none indoors; the sky is left alone. About 0.3 ms a frame.
 - **New: contrast-adaptive sharpening** in the cinema pass (as engines do after anti-aliasing), held back on hard edges so it never rings.
 - High quality only (the composer runs there).
+- **New: screen-space reflections on wet ground** (`game/ssr.ts`, `WetReflectionPass`): every up-facing pixel (normal rebuilt from the depth buffer) marches its mirrored ray through the depth picture (32 growing steps, refined by halving) and shows what it meets — lit windows, buildings, cars, lamps — strongest at grazing angles (Fresnel), patchy where water pools, rippled, fading at the screen's edge and with distance; where it finds nothing the road's own sky reflection stays. Scales with how wet the road is; off when dry. About 9 % of the screen changes on a wet night street; no measurable cost on the Mac (well under 1 ms). `DepthRenderPass` keeps the scene's depth for this and the fog.
+- Window glass already mirrors the real sky with clouds and the buildings opposite (facade shader), so it was left as it is.
+- **New: softer shadows**: a 16-tap filter instead of three's 5 taps (`game/softShadows.ts` patches the PCF chunk) with a wider radius, so the penumbra is a smooth gradient; High's shadow map is now 4096 covering 100 m round you (was 2048 / 70 m): sharper near, shadows farther out. About 12.5 ms a frame on the Mac on High.
+- Traffic headlight pools on the road are gentler in rain (they were a white sheet on a soaked road; the wet road now mirrors the headlamps themselves).
 
 ## Car controls and busier streets (2026-12-04)
 
