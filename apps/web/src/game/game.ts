@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { HeightFogPass } from './heightFog.ts';
 import { DepthRenderPass, WetReflectionPass } from './ssr.ts';
 import { HeatHazePass, MotionBlurPass } from './enginePost.ts';
+import { AutoExposurePass } from './autoExposure.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
@@ -315,6 +316,8 @@ export class Game {
   private wetReflections: WetReflectionPass | null = null;
   /** Unreal-style heat haze and camera motion blur (High). */
   private heatHaze: HeatHazePass | null = null;
+  /** Unreal-style auto exposure (High). */
+  private autoExposure: AutoExposurePass | null = null;
   private motionBlur: MotionBlurPass | null = null;
 
   private cinemaKmh = 0;
@@ -1342,6 +1345,7 @@ export class Game {
       this.heightFog = null;
       this.wetReflections = null;
       this.heatHaze = null;
+      this.autoExposure = null;
       this.motionBlur = null;
 
       return;
@@ -1361,6 +1365,9 @@ export class Game {
     // The fog, then heat shimmer through it.
     this.heightFog = new HeightFogPass(scenePass);
     composer.addPass(this.heightFog);
+    // Eye adaptation: measures the picture (it passes through untouched).
+    this.autoExposure = new AutoExposurePass();
+    composer.addPass(this.autoExposure);
     // Heat shimmer through the fog, then camera motion blur (before the glow, so bright streaks
     // bloom like a real camera's).
     this.heatHaze = new HeatHazePass(scenePass);
@@ -1665,7 +1672,8 @@ export class Game {
     }
     // Eyes adjusting after a doorway (exposure eases back to normal over about 2 s).
     this.adapt += (1 - this.adapt) * Math.min(1, dt * 1.5);
-    this.view3d.renderer.toneMappingExposure = BASE_EXPOSURE * this.adapt;
+    this.autoExposure?.adapt(dt);
+    this.view3d.renderer.toneMappingExposure = BASE_EXPOSURE * this.adapt * (this.autoExposure?.factor ?? 1);
     // Cloud shadows by day (not indoors, not on Low); fewer in rain, when the sky is one grey sheet.
     const day = 1 - THREE.MathUtils.smoothstep(this.atmosphere.night, 0.1, 0.6);
     const cloudStrength = this.interior || this.level === 'low' ? 0 : 0.72 * day * (1 - this.rain) * (1 - this.atmosphere.mist);
