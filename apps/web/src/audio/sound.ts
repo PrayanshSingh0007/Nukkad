@@ -524,6 +524,33 @@ export class Sound {
     window.setTimeout(() => parts.forEach((node) => node.disconnect()), 700);
   }
 
+  /** Hitting something in a vehicle: a heavy thud and a crunch of metal and plastic. `hard` 0–1. */
+  crash(hard: number): void {
+    this.thump(Math.min(1, 0.5 + hard));
+    const context = this.context;
+    if (!context || !this.master || !this.whiteNoise || this.muted) return;
+    const now = context.currentTime;
+    const noise = context.createBufferSource();
+    noise.buffer = this.whiteNoise;
+    noise.playbackRate.value = 0.7;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1400 + 1200 * hard;
+    filter.Q.value = 1.2;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.08 + 0.22 * hard, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.25 + 0.3 * hard);
+    noise.connect(filter).connect(gain).connect(this.master);
+    noise.start(now, Math.random() * 1.5);
+    noise.stop(now + 0.6);
+    noise.onended = () => {
+      noise.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+  }
+
   /**
    * A wheel hitting a speed-breaker: a low thud through the car (a falling sine and a dull burst
    * of noise), and at speed the clunk of the suspension bottoming out. `hard` 0–1.

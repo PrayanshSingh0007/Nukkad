@@ -46,6 +46,21 @@ export class LocalPlayer {
   /** How much the tyres are sliding sideways (0 = gripping, 1 = full drift). */
   slip = 0;
   private yawVelocity = 0;
+  /** How fast the car is turning, rad/s (the camera looks into the turn). */
+  get turnRate(): number {
+    return this.yawVelocity;
+  }
+  /** 0 dry … 1 soaked road (less grip, longer braking). Set by the game. */
+  wet = 0;
+  /** Called when you hit something hard: how hard, 0–1. */
+  onCrash: ((hard: number) => void) | null = null;
+  /** Weight transfer on springs: how fast the body is pitching and rolling. */
+  private bodyPitchSpeed = 0;
+  private bodyRollSpeed = 0;
+  /** The body's vertical speed last step (a kerb or a dip changes it sharply). */
+  private lastRise = 0;
+  /** Seconds before another crash counts (one impact, one hit). */
+  private crashWait = 0;
   /** Gearbox: the gear you are in, and the moment of an upshift (drive cut), seconds. */
   private gear = 1;
   private shiftLeft = 0;
@@ -99,6 +114,9 @@ export class LocalPlayer {
     this.bodyPitch = 0;
     this.bumpHeave = 0;
     this.bumpPitch = 0;
+    this.bodyPitchSpeed = 0;
+    this.bodyRollSpeed = 0;
+    this.lastRise = 0;
     this.heaveSpeed = 0;
     this.pitchSpeed = 0;
     this.bodyRoll = 0;
@@ -262,11 +280,13 @@ export class LocalPlayer {
     if (gear > this.gear && throttle > 0.05 && gearCount(vehicle) > 1) this.shiftLeft = vehicle.maxSpeed > 60 ? 0.09 : 0.18;
     this.gear = gear;
     this.shiftLeft = Math.max(0, this.shiftLeft - STEP_S);
+    // A wet road: the tyres hold less, so braking takes longer.
+    const wetGrip = 1 - 0.28 * this.wet;
     if (throttle > 0.05) {
-      if (v < -0.3) v += vehicle.brake * throttle * STEP_S;
+      if (v < -0.3) v += vehicle.brake * wetGrip * throttle * STEP_S;
       else v += driveAccel(vehicle, v) * (this.shiftLeft > 0 ? 0.2 : 1) * throttle * STEP_S;
     } else if (throttle < -0.05) {
-      if (v > 0.3) v -= vehicle.brake * (1 + 0.25 * share) * -throttle * STEP_S;
+      if (v > 0.3) v -= vehicle.brake * wetGrip * (1 + 0.25 * share) * -throttle * STEP_S;
       else v -= Math.min(vehicle.accel, 3) * 0.6 * -throttle * STEP_S;
     } else {
       // Rolling: tyres, engine braking and air drag (which grows with speed²).
@@ -282,7 +302,7 @@ export class LocalPlayer {
     const absShare = Math.min(1, Math.abs(this.rideSpeed) / vehicle.maxSpeed);
     const angle = this.steerInput * vehicle.maxSteer * (1 - 0.35 * absShare);
     let targetYaw = (this.rideSpeed / vehicle.wheelbase) * Math.tan(angle);
-    const lateralGrip = (vehicle.leans ? 11 : 12.5) * (this.handbrake ? 1.6 : 1); // m/s²: about 1.2 g, arcade-friendly
+    const lateralGrip = (vehicle.leans ? 11 : 12.5) * (this.handbrake ? 1.6 : 1) * wetGrip; // m/s²: about 1.2 g, arcade-friendly
     const abs = Math.abs(this.rideSpeed);
     if (abs > 1) targetYaw = Math.max(-lateralGrip / abs, Math.min(lateralGrip / abs, targetYaw));
     const weight = vehicle.leans ? 12 : this.handbrake ? 4 : 7;
@@ -291,8 +311,20 @@ export class LocalPlayer {
 
     const wantX = -Math.sin(this.heading) * this.rideSpeed;
     const wantZ = -Math.cos(this.heading) * this.rideSpeed;
-    this.step(wantX, wantZ, groundAt, this.handbrake ? vehicle.driftGrip : vehicle.grip);
+    this.step(wantX, wantZ, groundAt, (this.handbrake ? vehicle.driftGrip : vehicle.grip) * (1 - 0.3 * this.wet));
     this.overBumps(vehicle);
+    this.crashWait = Math.max(0, this.crashWait - STEP_S);
+    // Kerbs, potholes, a dip at the bottom of a slope: a sudden change in how fast the body rises
+    // jolts the springs (the wheels go up first, the body follows and bounces).
+    const rise = (this.body.y - this.previous.y) / STEP_S;
+    const change = rise - this.lastRise;
+    this.lastRise = rise;
+    if (this.body.grounded && Math.abs(change) > 1.2 && Math.abs(this.rideSpeed) > 2) {
+      const kick = Math.max(-0.5, Math.min(0.5, change * 0.045));
+      this.heaveSpeed -= kick;
+      this.pitchSpeed += kick * 0.8 * Math.sign(this.rideSpeed);
+      if (Math.abs(change) > 3) this.onBump?.(Math.min(1, (Math.abs(change) - 3) / 6));
+    }
 
     // Sliding: the angle between where the car points and where it goes. It scrubs speed.
     const going = Math.hypot(this.velocityX, this.velocityZ);
@@ -305,10 +337,17 @@ export class LocalPlayer {
     // Weight transfer, for the body and the camera.
     this.longAccel += ((this.rideSpeed - before) / STEP_S - this.longAccel) * Math.min(1, STEP_S * 6);
     if (!vehicle.leans) {
-      const pitchTarget = Math.max(-0.05, Math.min(0.04, this.longAccel * 0.0055));
-      const rollTarget = Math.max(-0.06, Math.min(0.06, this.yawVelocity * this.rideSpeed * 0.0055));
-      this.bodyPitch += (pitchTarget - this.bodyPitch) * Math.min(1, STEP_S * 6);
-      this.bodyRoll += (rollTarget - this.bodyRoll) * Math.min(1, STEP_S * 6);
+      // On springs: the nose dives under braking and squats under power, the body rolls out of
+      // a turn — and when the load comes off (you stop, or straighten up) it rocks back past
+      // level once and settles, like a real car.
+      const pitchTarget = Math.max(-0.068, Math.min(0.05, this.longAccel * 0.0065));
+      const rollTarget = Math.max(-0.075, Math.min(0.075, this.yawVelocity * this.rideSpeed * 0.0065));
+      const k = 85;
+      const c = 8.5;
+      this.bodyPitchSpeed += (k * (pitchTarget - this.bodyPitch) - c * this.bodyPitchSpeed) * STEP_S;
+      this.bodyPitch += this.bodyPitchSpeed * STEP_S;
+      this.bodyRollSpeed += (k * (rollTarget - this.bodyRoll) - c * this.bodyRollSpeed) * STEP_S;
+      this.bodyRoll += this.bodyRollSpeed * STEP_S;
     }
 
     // Hitting things: keep only the part of the speed that still goes forward. Grazing a wall
@@ -320,7 +359,16 @@ export class LocalPlayer {
     if (tried > 0.05 && moved < tried * 0.85) {
       const forward = (mx * -Math.sin(this.heading) + mz * -Math.cos(this.heading)) / STEP_S;
       const kept = Math.sign(this.rideSpeed) * Math.max(0, Math.abs(forward)) * 0.97;
+      const lost = Math.abs(this.rideSpeed) - Math.abs(kept);
       this.rideSpeed = Math.abs(kept) < Math.abs(this.rideSpeed) ? kept : this.rideSpeed;
+      // A real hit: the body lurches (nose down into it, a bounce) and the game hears it.
+      if (lost > 2.5 && this.crashWait <= 0) {
+        this.crashWait = 0.5;
+        const hard = Math.min(1, (lost - 2.5) / 12);
+        this.bodyPitchSpeed -= hard * 0.9 * Math.sign(this.rideSpeed || 1);
+        this.heaveSpeed += hard * 0.5;
+        this.onCrash?.(hard);
+      }
       this.velocityX = mx / STEP_S;
       this.velocityZ = mz / STEP_S;
     }

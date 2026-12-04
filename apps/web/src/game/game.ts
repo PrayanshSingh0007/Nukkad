@@ -1253,6 +1253,10 @@ export class Game {
       this.sound.thump(hard);
       this.bumpJolt = Math.max(this.bumpJolt, 0.15 + hard);
     };
+    this.player.onCrash = (hard) => {
+      this.sound.crash(hard);
+      this.bumpJolt = Math.max(this.bumpJolt, 0.6 + 2 * hard);
+    };
     this.timeToPlayMs = performance.now() - this.loadStarted;
     this.introLeft = INTRO_S;
     this.introAngle = this.rig.yaw + Math.PI * 0.85;
@@ -1292,6 +1296,7 @@ export class Game {
       // Space on foot: a jump (about 0.6 m with the game's gravity). In vehicles it stays the handbrake.
       if (this.input.consumeJump() && !player.vehicle && !player.riding && player.seat === null && !player.emote) player.body.jump(5.2);
       this.updateBuilding(dt);
+      player.wet = this.interior ? 0 : this.wetness;
       player.update(dt, this.input.moveX, this.input.moveY, this.rig.yaw, groundAt);
       if (this.driveMesh) {
         this.driveMesh.position.set(player.x, player.y, player.z);
@@ -1375,7 +1380,9 @@ export class Game {
       const ease = fast * (2 - fast); // fast at first, then levelling off
       const dragged = now - this.lastDragAt < 1500;
       if (player.riding && Math.abs(player.rideSpeed) > 1 && !dragged) {
-        const behind = player.rideSpeed >= 0 ? player.heading : player.heading + Math.PI;
+        // Swing in behind, a little ahead into the turn (you see where you are going).
+        const into = Math.max(-0.35, Math.min(0.35, -player.turnRate * 0.22));
+        const behind = (player.rideSpeed >= 0 ? player.heading : player.heading + Math.PI) + into;
         this.rig.yaw += Math.atan2(Math.sin(behind - this.rig.yaw), Math.cos(behind - this.rig.yaw)) * Math.min(1, dt * (2.5 + fast * 2));
         const pitch = -0.27 + ease * 0.09;
         this.rig.pitch += (pitch - this.rig.pitch) * Math.min(1, dt * 1.5);

@@ -27,6 +27,15 @@ The owner can no longer use the model that did most of this work, so this sectio
 4. **Speed feel extras** the owner would like: skid marks, tyre smoke, real motion blur.
 5. **Roads:** lane markings on flyover decks; smoother junctions.
 
+## Driving feel (2026-12-04)
+
+- **Weight transfer on springs** (`LocalPlayer.rideStep`): the body's pitch and roll are damped springs now, not a plain lag. Braking hard the nose dives (about 4° from 60 km/h), under power it squats, in a turn it rolls out (about 5° at 50 km/h); when the load comes off it rocks back and settles.
+- **Kerbs, potholes, dips**: a sudden change in how fast the car's body rises kicks the suspension spring (and a thud if it's big).
+- **Crashes**: hitting a wall or a car hard makes the body lurch nose-down and bounce, with a thud and a crunch (`Sound.crash`) and a camera shake; one hit per impact (half a second before another counts).
+- **Wet roads**: with the road wet, tyres hold about 28 % less (sideways grip and braking) and the car slides more easily.
+- **Camera into turns**: the chase camera swings a little ahead of the car into the bend, so you see where you are going.
+- Checked in game: braking from 61 km/h (dive and rebound logged), a 54 km/h crash into a house (one hit), a left turn at 52 km/h (roll and camera). Not checked: the wet-grip change by feel (rain was off).
+
 ## Basketball at GEAR, real speed-breakers (2026-12-04)
 
 - **Basketball** (`world/basketball.ts`, one `BasketballGame` per court near GEAR's forecourt — `Landmarks.playground` + `Pitches.courts`): students in GEAR's uniform play three-a-side at one basket (two-a-side on the small court). The one with the ball dribbles (the ball bounces between the right hand and the court, the hand reaching to it by IK — `RocketboxPerson.setHands`), drives to the basket, passes (an arc to the receiver's raised hands) and shoots (both hands up on the ball over the head, an arc to the rim; in through the net more often from close, otherwise off the rim). Loose balls bounce and roll (gravity, a bouncy court, the fence keeps them in); the nearest of each side runs them down and whoever gets it attacks; after a basket the other side has the ball. Attackers find space round the arc; each defender marks one, a step towards the basket. Sounds: dribbles, the rim's clank, the net's swish (`Sound.ball`), quieter with distance. They play while students arrive and leave, one court in class time (PE), not in rain or at night, and only near you.
