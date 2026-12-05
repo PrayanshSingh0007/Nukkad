@@ -408,7 +408,12 @@ const WET_GLSL = /* glsl */ `
 `;
 
 /** Road markings from (metres across, metres along, half width), plus asphalt grit. */
+const KERB_PARS_GLSL = /* glsl */ `
+  float kerbMask(float across, float fw) { return 1.0 - smoothstep(0.22, 0.22 + fw, across); }
+`;
+
 const ROAD_GLSL = /* glsl */ `
+  vec3 nkPaverN = vec3(0.0); // footpath pavers: the stone's own surface normal (world), set below
   if (uTexOn > 0.5) {
     vec3 t = texture2D(uAsphalt, vNkWorld.xz / 3.5).rgb / uAsphaltAvg;
     diffuseColor.rgb *= mix(vec3(1.0), t, 0.9);
@@ -428,6 +433,25 @@ const ROAD_GLSL = /* glsl */ `
     paver = mix(paver, paver * vec3(1.1, 0.92, 0.85), step(0.7, nkHash(floor(pv) + 3.0)) * near * 0.6); // a few red pavers
     paver *= 1.0 - 0.45 * joint;
     paver *= 0.85 + 0.25 * nkNoise(vNkWorld.xz * 0.9); // stains
+    // Each stone in 3D: bevelled edges sloping down into the joints (catching the sun on one
+    // side, in shade on the other) and every stone laid a little unevenly. The road's own axes in
+    // the world come from how its coordinates change across the screen.
+    {
+      vec2 dWx = dFdx(vNkWorld.xz), dWy = dFdy(vNkWorld.xz);
+      vec2 dRx = dFdx(vRoad.xy), dRy = dFdy(vRoad.xy);
+      float det = dWx.x * dWy.y - dWy.x * dWx.y;
+      if (abs(det) > 1e-10 && near > 0.01) {
+        mat2 J = mat2(dRx, dRy) * mat2(dWy.y, -dWx.y, -dWy.x, dWx.x) / det;
+        vec2 ax = normalize(vec2(J[0][0], J[1][0]) + 1e-6);
+        vec2 ay = normalize(vec2(J[0][1], J[1][1]) + 1e-6);
+        vec2 f = fract(pv) - 0.5;
+        vec2 bevel = sign(f) * smoothstep(0.38, 0.475, abs(f)) * 1.3;
+        vec2 lay = (vec2(nkHash(floor(pv) + 5.0), nkHash(floor(pv) + 9.0)) - 0.5) * 0.13;
+        vec2 slope = (bevel + lay) * near * (1.0 - kerbMask(vRoad.x, fwp));
+        vec3 n3 = normalize(vec3(0.0, 1.0, 0.0) + vec3(ax.x, 0.0, ax.y) * slope.x + vec3(ay.x, 0.0, ay.y) * slope.y);
+        nkPaverN = n3;
+      }
+    }
     float kerb = 1.0 - smoothstep(0.22, 0.22 + fwp, vRoad.x);
     vec3 kerbCol = vec3(0.62, 0.61, 0.58);
     if (vRoad.z < -1.5) kerbCol = mix(vec3(0.78, 0.6, 0.08), vec3(0.06), step(0.5, fract(vRoad.y / 1.8)));
@@ -516,7 +540,7 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
       .replace('#include <common>', '#include <common>\nattribute vec3 aRoad;\nvarying vec3 vRoad;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vRoad;\n${WEATHER_PARS_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRoad;\n${WEATHER_PARS_GLSL}\n${KERB_PARS_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${ROAD_GLSL}\n${WET_GLSL}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkWet;')
       .replace(
@@ -526,10 +550,11 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
            vec3 tn = texture2D(uAsphaltNormal, vNkWorld.xz / 3.5).xyz * 2.0 - 1.0;
            vec3 worldNormal = normalize(vec3(tn.x * 0.8, tn.z, -tn.y * 0.8));
            normal = normalize((viewMatrix * vec4(worldNormal, 0.0)).xyz);
-         }`,
+         }
+         if (nkPaverN.y > 0.0) normal = normalize((viewMatrix * vec4(nkPaverN, 0.0)).xyz);`,
       );
   };
-  material.customProgramCacheKey = () => 'nukkad-roads-8';
+  material.customProgramCacheKey = () => 'nukkad-roads-10';
 }
 
 /** Breaks up the flat ground colour with soft blotches and fine grain. */

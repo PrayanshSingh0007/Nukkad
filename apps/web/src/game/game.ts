@@ -11,6 +11,7 @@ import { HeatHazePass, MotionBlurPass } from './enginePost.ts';
 import { AutoExposurePass } from './autoExposure.ts';
 import { StreakPass } from './streaks.ts';
 import { BounceLightPass } from './bounceLight.ts';
+import { VolumetricFogPass } from './volumetricFog.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { FarShadows, installFarShadows } from './farShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
@@ -326,6 +327,8 @@ export class Game {
   private streaks: StreakPass | null = null;
   /** Bounce light by day, lens dirt lit by lamps at night (High). */
   private bounceLight: BounceLightPass | null = null;
+  /** Sunlight in the haze, shadowed: light beams (High). */
+  private volumetricFog: VolumetricFogPass | null = null;
   /** Unreal-style auto exposure (High). */
   private autoExposure: AutoExposurePass | null = null;
   private motionBlur: MotionBlurPass | null = null;
@@ -1352,6 +1355,9 @@ export class Game {
       const density = this.interior ? 0 : 0.0018 + 0.0045 * a.mist + 0.0032 * this.rain + 0.0007 * a.night;
       fog.enabled = density > 0;
       fog.set(camera, sunDir, sky.uHorizon.value, this.fogSun.copy(sky.uSunColor.value).multiplyScalar(1.3 * (1 - a.night * 0.85)), density, heightAt(terrain, camera.position.x, camera.position.z) - 3);
+      // Beams: the sun above the horizon, more in mist and when the haze is thick.
+      const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.03, 0.06) * (1 - a.night);
+      this.volumetricFog?.set(camera, sunDir, this.fogSun, this.view3d.sun, this.farShadows.light, density, 0.018, heightAt(terrain, camera.position.x, camera.position.z) - 3, this.interior ? 0 : sunUp);
     }
   }
 
@@ -1371,6 +1377,7 @@ export class Game {
       this.autoExposure = null;
       this.streaks = null;
       this.bounceLight = null;
+      this.volumetricFog = null;
       this.motionBlur = null;
 
       return;
@@ -1390,6 +1397,9 @@ export class Game {
     // The fog, then heat shimmer through it.
     this.heightFog = new HeightFogPass(scenePass);
     composer.addPass(this.heightFog);
+    // Sunlight scattered in that haze where the sun really reaches: beams between buildings.
+    this.volumetricFog = new VolumetricFogPass(scenePass);
+    composer.addPass(this.volumetricFog);
     // Eye adaptation: measures the picture (it passes through untouched).
     this.autoExposure = new AutoExposurePass();
     composer.addPass(this.autoExposure);
