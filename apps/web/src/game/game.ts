@@ -10,6 +10,7 @@ import { DepthRenderPass, WetReflectionPass } from './ssr.ts';
 import { HeatHazePass, MotionBlurPass } from './enginePost.ts';
 import { AutoExposurePass } from './autoExposure.ts';
 import { StreakPass } from './streaks.ts';
+import { BounceLightPass } from './bounceLight.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
@@ -319,6 +320,8 @@ export class Game {
   private heatHaze: HeatHazePass | null = null;
   /** Anamorphic light streaks (High). */
   private streaks: StreakPass | null = null;
+  /** Bounce light by day, lens dirt lit by lamps at night (High). */
+  private bounceLight: BounceLightPass | null = null;
   /** Unreal-style auto exposure (High). */
   private autoExposure: AutoExposurePass | null = null;
   private motionBlur: MotionBlurPass | null = null;
@@ -1303,6 +1306,12 @@ export class Game {
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
     if (this.streaks) this.streaks.strength = this.interior ? 0 : 3.2 * this.atmosphere.night * (1 + 0.5 * this.rain);
+    if (this.bounceLight) {
+      const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.2) * (1 - this.atmosphere.night);
+      this.bounceLight.strength = this.interior ? 0.45 : sunUp * (1 - 0.5 * this.rain);
+      this.bounceLight.dirt = this.interior ? 0 : this.atmosphere.night * (1 + 0.6 * this.rain);
+      this.bounceLight.aspect = camera.aspect;
+    }
     u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));
     const size = this.view3d.renderer.getDrawingBufferSize(this.ssrSize);
     {
@@ -1351,6 +1360,7 @@ export class Game {
       this.heatHaze = null;
       this.autoExposure = null;
       this.streaks = null;
+      this.bounceLight = null;
       this.motionBlur = null;
 
       return;
@@ -1394,6 +1404,9 @@ export class Game {
     const bloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (width: number, height: number) => bloomSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
     composer.addPass(bloom);
+    // Bounce light (sunlit surfaces lighting the shade around them) and night lens dirt.
+    this.bounceLight = new BounceLightPass();
+    composer.addPass(this.bounceLight);
     // Anamorphic streaks off lamps and headlights at night.
     this.streaks = new StreakPass();
     composer.addPass(this.streaks);
