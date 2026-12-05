@@ -177,6 +177,10 @@ const FACADE_GLSL = /* glsl */ `
       // The plinth: the foot of the wall painted a darker grey, as on most Bengaluru buildings.
       float plinth = 1.0 - smoothstep(0.1, 0.11 + fw.y, vWin.y);
       wall = mix(wall, vec3(0.3, 0.29, 0.27) * (0.85 + 0.15 * patchy), plinth * above * 0.9);
+      // Mud splashed up from the ground by monsoon rain: a brownish band with a ragged top edge.
+      float splashTop = 0.13 + 0.07 * nkNoise(vec2(vWin.x * 9.0 + vColor.g * 21.0, 3.3));
+      float splash = (1.0 - smoothstep(splashTop - 0.05, splashTop, vWin.y)) * above * (0.4 + 0.6 * nkH(vColor.rg * 31.0 + 2.2));
+      wall = mix(wall, wall * vec3(0.8, 0.7, 0.57), splash * (0.6 + 0.4 * blotch));
       // Monsoon staining: long dark streaks running down the walls, seen from far off; some
       // buildings are old and badly stained, others freshly painted. Greenish where it stays damp.
       float age = nkH(vColor.rg * 53.0 + 7.1);
@@ -459,6 +463,12 @@ const ROAD_GLSL = /* glsl */ `
   }
   if (vRoad.z > 0.0) {
     float across = abs(vRoad.x);
+    // Sand and dust drift against the kerb: a pale, patchy band along both edges of the road.
+    {
+      float edgeNoise = nkNoise(vec2(vRoad.y * 0.9, across * 2.0)) * 0.6 + nkNoise(vec2(vRoad.y * 4.0, across * 7.0)) * 0.4;
+      float edgeDust = smoothstep(vRoad.z - 0.55 - 0.5 * edgeNoise, vRoad.z - 0.05, across) * (0.55 + 0.45 * edgeNoise);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.47, 0.4), edgeDust * 0.55 * (1.0 - uRain * 0.6));
+    }
     // Tyre tracks: asphalt polished a little darker where wheels run.
     diffuseColor.rgb *= 1.0 - 0.07 * (1.0 - smoothstep(0.3, 0.9, abs(across - vRoad.z * 0.5)));
     // ---- Bengaluru road wear (only up close, where it can be seen) ----
@@ -513,6 +523,29 @@ const ROAD_GLSL = /* glsl */ `
   }
 `;
 
+/**
+ * Plaster is never quite flat: gentle trowel waves and a fine grain, as a tilt of the wall's
+ * normal, so a low sun picks out the relief. Walls only (not roofs), and only within about 45 m
+ * (further off it would shimmer and nobody could see it).
+ */
+const PLASTER_RELIEF_GLSL = /* glsl */ `
+  {
+    vec3 nkWn = normalize(vNkNormal);
+    float nkNear = 1.0 - smoothstep(15.0, 45.0, length(vNkWorld - cameraPosition));
+    if (abs(nkWn.y) < 0.5 && nkNear > 0.0) {
+      vec3 nkT = normalize(vec3(-nkWn.z, 0.0, nkWn.x));
+      vec2 nkQ = vec2(dot(vNkWorld, nkT), vNkWorld.y);
+      const float E = 0.04;
+      float h0 = nkNoise(nkQ * 1.6) * 0.7 + nkNoise(nkQ * 6.0) * 0.3;
+      float hx = nkNoise((nkQ + vec2(E, 0.0)) * 1.6) * 0.7 + nkNoise((nkQ + vec2(E, 0.0)) * 6.0) * 0.3;
+      float hy = nkNoise((nkQ + vec2(0.0, E)) * 1.6) * 0.7 + nkNoise((nkQ + vec2(0.0, E)) * 6.0) * 0.3;
+      vec2 nkG = vec2(hx - h0, hy - h0) / E;
+      vec3 nkPn = normalize(nkWn - (nkT * nkG.x + vec3(0.0, nkG.y, 0.0)) * 0.035 * nkNear);
+      normal = normalize((viewMatrix * vec4(nkPn, 0.0)).xyz);
+    }
+  }
+`;
+
 function facades(material: THREE.MeshLambertMaterial, night: { value: number }, surfaces: SurfaceUniforms, lightDir: { value: THREE.Vector3 }, sky: SkyUniforms, rain: { value: number }, time: { value: number }): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = night;
@@ -527,9 +560,10 @@ function facades(material: THREE.MeshLambertMaterial, night: { value: number }, 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vWin;\nuniform float uNight;\nuniform vec3 uLightDir;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHorizon;\nuniform float uSkyGain;\nuniform float uRain;\nuniform float uNkTime;\n${FACADE_PARS_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${BUILDING_PHOTO_GLSL}\ndiffuseColor.rgb *= 1.0 - 0.16 * uRain; // wet plaster\n${FACADE_GLSL}`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkEmit;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkEmit;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${PLASTER_RELIEF_GLSL}`);
   };
-  material.customProgramCacheKey = () => 'nukkad-facades-14';
+  material.customProgramCacheKey = () => 'nukkad-facades-15';
 }
 
 function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, weather: WeatherUniforms): void {
@@ -554,7 +588,7 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
          if (nkPaverN.y > 0.0) normal = normalize((viewMatrix * vec4(nkPaverN, 0.0)).xyz);`,
       );
   };
-  material.customProgramCacheKey = () => 'nukkad-roads-10';
+  material.customProgramCacheKey = () => 'nukkad-roads-11';
 }
 
 /** Breaks up the flat ground colour with soft blotches and fine grain. */

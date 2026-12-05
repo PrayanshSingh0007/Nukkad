@@ -4,6 +4,7 @@ import type { PropSet } from '@nukkad/worldgen';
 import { loadModel, loadTexturedModel } from './models.ts';
 import type { BodyPaint, TexturedFit } from './models.ts';
 import { createVehicleMaterial, streetModel } from './vehicleModels.ts';
+import { addRoadDust } from './vehicleDust.ts';
 
 /** A solid box for the physics: centre, half sizes, turn around the up axis. */
 export interface SolidBox {
@@ -190,6 +191,7 @@ export class StreetLifeView {
         ? loadTexturedModel(kind.textured.path, kind.textured.fit).then((model) => {
             if (!model) return BLENDER_MODELS.has(kind.name) ? loadModel(kind.name) : streetModel(kind.name); // fall back to our own model
             for (const m of model.material) m.envMap = this.material.envMap;
+            for (const m of model.material) addRoadDust(m);
             kind.material = model.material;
             kind.painted = model.painted;
             kind.half = [model.halfWidth, kind.half[1], model.halfLength];
@@ -222,6 +224,7 @@ export class StreetLifeView {
             lod.receiveShadow = true;
             lod.frustumCulled = false;
             kind.lod = lod;
+            for (const m of light.material) addRoadDust(m);
             kind.lodMaterial = light.material;
             // Shadows from the light version too: nobody can tell, and it is far cheaper.
             shadow.geometry = light.geometry;

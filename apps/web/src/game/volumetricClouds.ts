@@ -216,17 +216,26 @@ export class VolumetricCloudsPass extends Pass {
   );
   private readonly add = new FullScreenQuad(
     new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, tDepth: { value: null }, tClouds: { value: null } },
+      uniforms: { tDiffuse: { value: null }, tDepth: { value: null }, tClouds: { value: null }, uCloudTexel: { value: new THREE.Vector2() } },
       vertexShader: VERTEX,
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse;
         uniform sampler2D tDepth;
         uniform sampler2D tClouds;
+        uniform vec2 uCloudTexel;
         varying vec2 vUv;
         void main() {
           vec4 c = texture2D(tDiffuse, vUv);
           if (texture2D(tDepth, vUv).r < 0.99999) { gl_FragColor = c; return; }
-          vec4 cloud = texture2D(tClouds, vUv);
+          // A soft 3 × 3 tent over the small picture: hides the grain of the per-pixel step offsets.
+          vec4 cloud = vec4(0.0);
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+              cloud += texture2D(tClouds, vUv + vec2(float(x), float(y)) * uCloudTexel) * w;
+            }
+          }
+          cloud /= 16.0;
           gl_FragColor = vec4(c.rgb * (1.0 - cloud.a) + cloud.rgb, c.a);
         }`,
       depthTest: false,
@@ -272,6 +281,7 @@ export class VolumetricCloudsPass extends Pass {
     a.tDiffuse.value = readBuffer.texture;
     a.tDepth.value = this.source.depth;
     a.tClouds.value = this.half.texture;
+    a.uCloudTexel.value.set(1 / this.half.width, 1 / this.half.height);
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.add.render(renderer);
   }
