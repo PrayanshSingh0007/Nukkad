@@ -208,6 +208,7 @@ const WET_DARKEN = /* glsl */ `
 const SKIN_PARS = /* glsl */ `
   uniform vec3 uSkin;
   uniform float uCloth;
+  uniform float uHair;
   float nkSkin = 0.0;
 `;
 const SKIN_FIND = /* glsl */ `
@@ -226,6 +227,37 @@ const SKIN_FIND = /* glsl */ `
  *   the broad one;
  * - cloth: a soft fuzz of light at glancing angles, the way fabric fibres catch it.
  */
+/**
+ * Hair shine the way games draw it (Kajiya-Kay): light catches hair as a band across the strands,
+ * not as a round spot. The strands run along the texture's v direction on the hair cards; their
+ * direction on screen comes from how the texture coordinates change across the pixel. Two bands:
+ * a white one and a softer one tinted by the hair's own colour, a little further down. Plus a soft
+ * fill of light scattered through the hair, so cards turned away from the sun aren't black strips.
+ */
+const HAIR_LIGHT = /* glsl */ `
+  #if defined( NK_SUN_LIT ) && defined( USE_MAP )
+  if (uHair > 0.5) {
+    // Light scattered through the hair itself: cards facing away from the sun aren't black.
+    reflectedLight.directDiffuse += mix(nkSunLit, nkSunOpen, 0.5) * BRDF_Lambert(diffuseColor.rgb) * 0.45;
+    vec3 nkQ0 = dFdx(-vViewPosition);
+    vec3 nkQ1 = dFdy(-vViewPosition);
+    vec2 nkS0 = dFdx(vMapUv);
+    vec2 nkS1 = dFdy(vMapUv);
+    vec3 nkN = geometryNormal;
+    vec3 nkStrand = cross(nkQ1, nkN) * nkS0.y + cross(nkN, nkQ0) * nkS1.y;
+    if (dot(nkStrand, nkStrand) > 1e-12) {
+      nkStrand = normalize(nkStrand);
+      vec3 nkHalf = normalize(nkSunDir + geometryViewDir);
+      float nkTH = dot(nkStrand, nkHalf);
+      float nkTH2 = dot(nkStrand, normalize(nkHalf + nkN * 0.25));
+      float nkBand1 = pow(sqrt(max(0.0, 1.0 - nkTH * nkTH)), 120.0);
+      float nkBand2 = pow(sqrt(max(0.0, 1.0 - nkTH2 * nkTH2)), 24.0);
+      float nkLit = smoothstep(-0.1, 0.35, dot(nkN, nkSunDir));
+      reflectedLight.directSpecular += nkSunLit * nkLit * (vec3(0.35) * nkBand1 + diffuseColor.rgb * 0.7 * nkBand2);
+    }
+  }
+  #endif
+`;
 const SKIN_CLOTH_LIGHT = /* glsl */ `
   #ifdef NK_SUN_LIT
   {
@@ -259,7 +291,8 @@ const RIM_LIGHT = /* glsl */ `
   {
     float nkFacing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
     float nkRim = pow(1.0 - nkFacing, 3.0) * (0.55 + 0.45 * normal.y);
-    outgoingLight += uRim * nkRim * (0.3 + 0.7 * diffuseColor.rgb);
+    // Not on hair cards: seen edge-on they are all "outline", and turned into grey ribbons.
+    outgoingLight += uRim * nkRim * (0.3 + 0.7 * diffuseColor.rgb) * (1.0 - 0.9 * uHair);
   }
 `;
 
@@ -370,9 +403,13 @@ function prepare(scene: THREE.Group): THREE.Group {
         standard.side = THREE.DoubleSide;
         standard.transparent = false;
         standard.alphaTest = Math.max(0.5, standard.alphaTest);
+        // Soft card edges: with the picture's 4× anti-aliasing the cut is smoothed instead of
+        // jagged (same shape; without anti-aliasing nothing changes).
+        standard.alphaToCoverage = true;
       }
-      // Face and hair a little glossier than clothes (skin has an oily sheen, hair a shine).
-      standard.roughness = /head/i.test(standard.name) ? 0.52 : standard.alphaTest > 0 ? 0.6 : 0.78;
+      // The face a little glossier than clothes (skin has an oily sheen). Hair is fairly matt:
+      // its shine comes from the strand highlight in the shader (HAIR_LIGHT), not a plastic gloss.
+      standard.roughness = /head/i.test(standard.name) ? 0.52 : standard.alphaTest > 0 ? 0.75 : 0.78;
       standard.metalness = 0;
     }
   });
@@ -457,9 +494,10 @@ export class RocketboxPerson {
         const top = assets.tops?.[this.avatar];
         const isBody = /body/i.test(material.name);
         const textured = !!(material as THREE.MeshStandardMaterial).map;
-        // Skin on the body and the face; cloth sheen on the body (hair cards: neither).
+        // Skin on the body and the face; cloth sheen on the body; strand shine on the hair cards.
         const skinned = (isBody || /head/i.test(material.name)) && textured;
-        this.shade(material, top && isBody && textured ? top : null, skinned ? (top?.skin ?? null) : null, isBody && textured);
+        const hair = textured && (material as THREE.MeshStandardMaterial).alphaTest > 0;
+        this.shade(material, top && isBody && textured ? top : null, skinned ? (top?.skin ?? null) : null, isBody && textured, hair);
       }
     });
     this.root.add(body);
@@ -500,12 +538,13 @@ export class RocketboxPerson {
   }
 
   /** Rim light on every material, and on the body the top's dye (one shader each for everyone). */
-  private shade(material: THREE.Material, top: Garments | null, skin: THREE.Color | null, cloth: boolean): void {
+  private shade(material: THREE.Material, top: Garments | null, skin: THREE.Color | null, cloth: boolean, hair: boolean): void {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uRim = RIM;
       shader.uniforms.uWet = this.wet;
       shader.uniforms.uSkin = { value: skin ?? new THREE.Color(0, 0, 0) };
       shader.uniforms.uCloth = { value: cloth ? 1 : 0 };
+      shader.uniforms.uHair = { value: hair ? 1 : 0 };
       let pars = RIM_PARS + SKIN_PARS;
       const findSkin = skin ? SKIN_FIND : '';
       let afterMap = WET_DARKEN;
@@ -534,13 +573,15 @@ export class RocketboxPerson {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <map_fragment>', `#include <map_fragment>\n${skinFirst}\n${afterMap}`)
         .replace('#include <common>', `#include <common>\n${pars}`)
-        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKIN_CLOTH_LIGHT}`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKIN_CLOTH_LIGHT}\n${HAIR_LIGHT}`)
         .replace('#include <opaque_fragment>', `${RIM_LIGHT}\n#include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => `nukkad-rocketbox-6${top ? '-top' : ''}${skin ? '-skin' : ''}`;
+    material.customProgramCacheKey = () => `nukkad-rocketbox-7${top ? '-top' : ''}${skin ? '-skin' : ''}`;
     const standard = material as THREE.MeshStandardMaterial;
+    // Hair cards reflect little sky (edge-on they caught it like plastic); their shine is the strand highlight.
+    standard.userData.envScale = hair ? 0.15 : 1;
     standard.envMap = sharedEnv;
-    standard.envMapIntensity = envStrength;
+    standard.envMapIntensity = envStrength * standard.userData.envScale;
   }
 
   /** New sky reflections (rebuild: the reflection texture itself changed). */
@@ -551,7 +592,7 @@ export class RocketboxPerson {
         if ((standard.envMap === null) !== (sharedEnv === null)) standard.needsUpdate = true;
         standard.envMap = sharedEnv;
       }
-      standard.envMapIntensity = envStrength;
+      standard.envMapIntensity = envStrength * ((standard.userData.envScale as number | undefined) ?? 1);
     }
   }
 

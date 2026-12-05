@@ -836,7 +836,8 @@ export function createMaterials(groundMap: THREE.Texture, windows: boolean, surf
   waterRipples(water, time, night, lightDir, sky, rain);
   const props = new THREE.MeshLambertMaterial({ vertexColors: true });
   const trees = leaves
-    ? new THREE.MeshLambertMaterial({ vertexColors: true, map: leaves, alphaTest: 0.4, side: THREE.DoubleSide })
+    ? // Leaf cards (and grass): soft cut edges with the 4× anti-aliasing (alpha to coverage).
+      new THREE.MeshLambertMaterial({ vertexColors: true, map: leaves, alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide })
     : new THREE.MeshLambertMaterial({ vertexColors: true });
   wind(trees, time, rain);
   return { night, time, lightDir, sunDir, sky, rain, wet, terrain, buildings, ground, water, props, trees, all: [terrain, buildings, ground, water, props, trees] };
