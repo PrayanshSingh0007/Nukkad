@@ -12,6 +12,7 @@ import { AutoExposurePass } from './autoExposure.ts';
 import { StreakPass } from './streaks.ts';
 import { BounceLightPass } from './bounceLight.ts';
 import { LAMPS, VolumetricFogPass } from './volumetricFog.ts';
+import { VolumetricCloudsPass } from './volumetricClouds.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { FarShadows, installFarShadows } from './farShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
@@ -327,6 +328,9 @@ export class Game {
   private streaks: StreakPass | null = null;
   /** Bounce light by day, lens dirt lit by lamps at night (High). */
   private bounceLight: BounceLightPass | null = null;
+  /** Volumetric 3D clouds in the sky (High). */
+  private volumetricClouds: VolumetricCloudsPass | null = null;
+  private readonly cityGlow = new THREE.Color();
   /** Sunlight in the haze, shadowed: light beams (High). */
   private volumetricFog: VolumetricFogPass | null = null;
   /** The street lamps nearest the camera (x, y, z, brightness), for the lamp light in the haze. */
@@ -1359,6 +1363,10 @@ export class Game {
       const density = this.interior ? 0 : 0.0018 + 0.0045 * a.mist + 0.0032 * this.rain + 0.0007 * a.night;
       fog.enabled = density > 0;
       fog.set(camera, sunDir, sky.uHorizon.value, this.fogSun.copy(sky.uSunColor.value).multiplyScalar(1.3 * (1 - a.night * 0.85)), density, heightAt(terrain, camera.position.x, camera.position.z) - 3);
+      // The clouds: more of the sky in rain or on a cloudy day; the city lights their base at night.
+      const overcast = Math.max(a.cloud, this.rain);
+      this.cityGlow.setRGB(0.07, 0.037, 0.02).multiplyScalar(a.night * (0.5 + 0.8 * overcast));
+      this.volumetricClouds?.set(camera, sunDir, sky.uSunColor.value, sky.uTop.value, sky.uHorizon.value, this.cityGlow, Math.min(1, 0.42 + 0.58 * overcast), Math.max(this.rain, a.night * 0.6), sky.uFlash.value, heightAt(terrain, camera.position.x, camera.position.z), now / 1000);
       // Street lamps light the haze at night (more in rain and mist: the air is thicker then).
       this.pickNearLamps(camera.position, this.interior ? 0 : a.night * 45);
       this.volumetricFog?.setLamps(this.nearLamps, this.nearLampCount);
@@ -1412,6 +1420,8 @@ export class Game {
       this.streaks = null;
       this.bounceLight = null;
       this.volumetricFog = null;
+      this.volumetricClouds = null;
+      this.atmosphere.sky.uniforms.uCumulus.value = 1;
       this.motionBlur = null;
 
       return;
@@ -1425,6 +1435,10 @@ export class Game {
     const composer = new EffectComposer(renderer, target);
     const scenePass = new DepthRenderPass(scene, camera);
     composer.addPass(scenePass);
+    // Real 3D clouds over the sky (the sky's flat ones are turned off meanwhile).
+    this.volumetricClouds = new VolumetricCloudsPass(scenePass);
+    composer.addPass(this.volumetricClouds);
+    this.atmosphere.sky.uniforms.uCumulus.value = 0;
     // Wet roads mirror the street (screen-space reflections), then the height fog.
     this.wetReflections = new WetReflectionPass(scenePass);
     composer.addPass(this.wetReflections);

@@ -25,6 +25,7 @@ const fragmentShader = /* glsl */ `
   uniform float uRain;
   uniform float uFlash;
   uniform float uRainbow;
+  uniform float uCumulus;
   varying vec3 vDir;
   /** A rainbow's colour at t = 0 (violet, inside) … 1 (red, outside). */
   vec3 nkSpectrum(float t) {
@@ -110,9 +111,12 @@ const fragmentShader = /* glsl */ `
       color = mix(color, lit, cirrus * fadeOut);
 
       // Cumulus: puffy clouds. Density towards the sun gives them shaded bellies and bright tops.
+      // (Off when the volumetric clouds draw them instead.)
+      float body = 0.0;
+      if (uCumulus > 0.5) {
       vec2 cp = base * 1.4 + vec2(uTime * 0.006, uTime * 0.002);
       float cover = fbm(cp);
-      float body = smoothstep(0.5 - uRain * 0.36, 0.74 - uRain * 0.3, cover); // rain: the sky closes over
+      body = smoothstep(0.5 - uRain * 0.36, 0.74 - uRain * 0.3, cover); // rain: the sky closes over
       vec2 toSun = normalize(uSunDir.xz + 1e-4) * 0.07;
       float shadowing = smoothstep(0.5, 0.85, fbm(cp + toSun)) * 0.55 + smoothstep(0.5, 0.85, fbm(cp + toSun * 2.2)) * 0.45;
       vec3 cloud = mix(lit, shade, shadowing * 0.75);
@@ -120,6 +124,7 @@ const fragmentShader = /* glsl */ `
       float edge = body * (1.0 - smoothstep(0.55, 0.9, cover));
       cloud += uSunColor * edge * pow(sunUp, 4.0) * 0.9;
       color = mix(color, cloud, body * fadeOut * 0.95);
+      }
       // Lightning lights the cloud bellies from inside.
       color += vec3(0.75, 0.8, 1.0) * uFlash * (0.4 + body) * fadeOut;
     }
@@ -222,6 +227,8 @@ export class Sky {
     uFlash: { value: 0 },
     /** A rainbow opposite the sun (0–1), for a few minutes after rain. */
     uRainbow: { value: 0 },
+    /** 1 = draw the flat puffy clouds; 0 = the volumetric clouds (High) draw them. */
+    uCumulus: { value: 1 },
   };
 
   constructor() {
