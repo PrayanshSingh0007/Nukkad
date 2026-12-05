@@ -141,7 +141,7 @@ export class BounceLightPass extends Pass {
           if (uDirt > 0.001) {
             float lit = texture2D(tGlow, vUv).a;
             vec3 tint = normalize(around + 0.001) * 1.2;
-            c += mix(vec3(1.0, 0.88, 0.7), tint, 0.5) * lensDirt(vUv) * lit * uDirt * 13.0;
+            c += mix(vec3(1.0, 0.88, 0.7), tint, 0.5) * lensDirt(vUv) * lit * uDirt * 6.0;
           }
           gl_FragColor = vec4(c, 1.0);
         }`,

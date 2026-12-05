@@ -14,6 +14,7 @@ import { BounceLightPass } from './bounceLight.ts';
 import { LAMPS, VolumetricFogPass } from './volumetricFog.ts';
 import { VolumetricCloudsPass } from './volumetricClouds.ts';
 import { LensRainPass } from './lensRain.ts';
+import { HEADLIGHT_UNIFORMS } from '../world/materials.ts';
 import { StarburstPass } from './starburst.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { FarShadows, installFarShadows } from './farShadows.ts';
@@ -343,6 +344,8 @@ export class Game {
   /** The street lamps nearest the camera (x, y, z, brightness), for the lamp light in the haze. */
   private readonly nearLamps = Array.from({ length: LAMPS }, () => new THREE.Vector4());
   private nearLampCount = 0;
+  /** What lights the haze this frame: the nearest lamps, then the nearest headlights. */
+  private readonly hazeLights = Array.from({ length: LAMPS }, () => new THREE.Vector4());
   private nearLampsAt = new THREE.Vector3(Infinity, 0, 0);
   /** Unreal-style auto exposure (High). */
   private autoExposure: AutoExposurePass | null = null;
@@ -1379,7 +1382,15 @@ export class Game {
       this.volumetricClouds?.set(camera, sunDir, sky.uSunColor.value, sky.uTop.value, sky.uHorizon.value, this.cityGlow, this.clouds.offset, this.clouds.threshold - 0.32 * this.rain, Math.max(this.rain, a.night * 0.6), sky.uFlash.value, heightAt(terrain, camera.position.x, camera.position.z));
       // Street lamps light the haze at night (more in rain and mist: the air is thicker then).
       this.pickNearLamps(camera.position, this.interior ? 0 : a.night * 45);
-      this.volumetricFog?.setLamps(this.nearLamps, this.nearLampCount);
+      // …and up to 4 of the nearest traffic headlights, dimmer than a street lamp.
+      const lampsKept = Math.min(this.nearLampCount, LAMPS - Math.min(4, HEADLIGHT_UNIFORMS.uHeadCount.value));
+      for (let k = 0; k < lampsKept; k++) this.hazeLights[k].copy(this.nearLamps[k]);
+      let hazeCount = lampsKept;
+      for (let k = 0; k < HEADLIGHT_UNIFORMS.uHeadCount.value && hazeCount < LAMPS; k++) {
+        const head = HEADLIGHT_UNIFORMS.uHeadA.value[k];
+        this.hazeLights[hazeCount++].set(head.x, head.y, head.z, this.interior ? 0 : a.night * 15);
+      }
+      this.volumetricFog?.setLamps(this.hazeLights, hazeCount);
       // Beams: the sun above the horizon, more in mist and when the haze is thick.
       const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.03, 0.06) * (1 - a.night);
       this.volumetricFog?.set(camera, sunDir, this.fogSun, this.view3d.sun, this.farShadows.light, density, 0.018, heightAt(terrain, camera.position.x, camera.position.z) - 3, this.interior ? 0 : sunUp);

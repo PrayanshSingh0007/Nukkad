@@ -8,6 +8,7 @@ import { HeadlightCones } from './headlightCones.ts';
 import { TrafficSpray } from './trafficSpray.ts';
 import { SMOKE, TrafficExhaust, type Smoke } from './trafficExhaust.ts';
 import { TrafficRiders } from './trafficRiders.ts';
+import { HEADLIGHTS, HEADLIGHT_UNIFORMS } from './materials.ts';
 
 type ModelSource = (name: string, light: boolean) => { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] } | null;
 
@@ -21,7 +22,7 @@ const GAP_M = 2.2;
 /** Two-wheelers have one headlight in the middle. */
 const ONE_LAMP = new Set(['two_wheeler', 'motorbike', 'scooter']);
 
-/** A soft round glow (for lamps) and a beam that fades away from the car (for the road). */
+/** A soft round glow (for lamps). */
 function glowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 64;
@@ -33,29 +34,6 @@ function glowTexture(): THREE.CanvasTexture {
   g.addColorStop(1, 'rgba(255,255,255,0)');
   c.fillStyle = g;
   c.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(canvas);
-}
-function beamTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 128;
-  const c = canvas.getContext('2d') as CanvasRenderingContext2D;
-  const along = c.createLinearGradient(0, 128, 0, 0); // bright at the car (bottom), gone far ahead
-  along.addColorStop(0, 'rgba(255,255,255,0.0)');
-  along.addColorStop(0.08, 'rgba(255,255,255,0.9)');
-  along.addColorStop(0.5, 'rgba(255,255,255,0.35)');
-  along.addColorStop(1, 'rgba(255,255,255,0)');
-  c.fillStyle = along;
-  c.fillRect(0, 0, 64, 128);
-  // Soft sides.
-  c.globalCompositeOperation = 'destination-in';
-  const across = c.createLinearGradient(0, 0, 64, 0);
-  across.addColorStop(0, 'rgba(0,0,0,0)');
-  across.addColorStop(0.3, 'rgba(0,0,0,1)');
-  across.addColorStop(0.7, 'rgba(0,0,0,1)');
-  across.addColorStop(1, 'rgba(0,0,0,0)');
-  c.fillStyle = across;
-  c.fillRect(0, 0, 64, 128);
   return new THREE.CanvasTexture(canvas);
 }
 const SOLID_COUNT = 5; // the nearest moving vehicles are solid
@@ -111,7 +89,7 @@ export interface TrafficSound {
  * Moving traffic. Positions come from the shared clock, so all friends see the same
  * vehicles. A vehicle waits when you stand or drive right in front of it (that wait only
  * happens on your screen). One draw call per vehicle type; at night three more for all the
- * headlights, tail lights and the beams they throw on the road.
+ * headlights and tail lights (the light they throw on the road is in the road shader: HEADLIGHT_UNIFORMS).
  */
 export class TrafficView {
   readonly group = new THREE.Group();
@@ -121,7 +99,7 @@ export class TrafficView {
   private readonly paint: (name: string, variant: number) => THREE.Color | null;
   private readonly terrain: TerrainGrid;
   private radius = 120;
-  /** Night lights: headlights, tail lights (glowing points) and beams on the road ahead. */
+  /** Night lights: headlights and tail lights (glowing points); their light on the road comes from the road shader. */
   private night = 0;
   private readonly heads: THREE.Points;
   private readonly tails: THREE.Points;
@@ -131,8 +109,8 @@ export class TrafficView {
   private readonly blinkers: THREE.Points;
   private readonly headMaterial: THREE.PointsMaterial;
   private readonly tailMaterial: THREE.PointsMaterial;
-  private readonly beams: THREE.InstancedMesh;
-  private readonly beamMaterial: THREE.MeshBasicMaterial;
+  /** The nearest headlights this frame (for the road shader's spotlights): distance and index. */
+  private readonly nearHeads: { d: number; x: number; y: number; z: number; fx: number; fz: number; single: boolean }[] = [];
   /** Head and tail lights mirrored in the wet road. */
   private readonly wet: WetReflections;
   /** Headlight light in rainy or misty air. */
@@ -180,13 +158,6 @@ export class TrafficView {
     [this.tails, this.tailMaterial] = points(new THREE.Color(2.6, 0.18, 0.1), 0.34);
     [this.brakes] = points(new THREE.Color(3.6, 0.22, 0.12), 0.4);
     [this.blinkers] = points(new THREE.Color(3.4, 1.55, 0.1), 0.3);
-    this.beamMaterial = new THREE.MeshBasicMaterial({ map: beamTexture(), color: 0xfff1d6, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true });
-    const beam = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, -0.5);
-    this.beams = new THREE.InstancedMesh(beam, this.beamMaterial, Math.max(1, routes.length));
-    this.beams.count = 0;
-    this.beams.frustumCulled = false;
-    this.beams.visible = false;
-    this.group.add(this.beams);
     this.wet = new WetReflections(Math.max(1, routes.length) * 4);
     this.group.add(this.wet.mesh);
     this.cones = new HeadlightCones(Math.max(1, routes.length) * 2);
@@ -208,14 +179,12 @@ export class TrafficView {
     this.exhaust.setViewport(heightPx, fovDeg);
   }
 
-  /** 0 = day … 1 = night (lights on from dusk); rain makes the beams on the wet road stronger. */
+  /** 0 = day … 1 = night (lights on from dusk); rain makes the lights in the wet road stronger. */
   setNight(night: number, rain = 0): void {
     this.night = night;
     const on = night > 0.15;
-    this.heads.visible = this.tails.visible = this.beams.visible = on;
+    this.heads.visible = this.tails.visible = on;
     this.headMaterial.opacity = this.tailMaterial.opacity = Math.min(1, night * 1.3);
-    // (Gentler in rain than it was: the wet road now mirrors the headlamps themselves.)
-    this.beamMaterial.opacity = night * (0.28 + 0.08 * rain);
     this.wet.setLevel(night, rain);
     this.rain = rain;
     this.exhaust.setLight(EXHAUST_LIGHT.setScalar(1 - 0.72 * night));
@@ -281,7 +250,7 @@ export class TrafficView {
     this.spray.begin();
     const spraying = this.spray.active;
     const sprayFrom = dusty ? 9 : 5;
-    let beams = 0;
+    this.nearHeads.length = 0;
     this.drivers.begin();
     this.riders.choose(this.lastNear);
 
@@ -425,7 +394,7 @@ export class TrafficView {
       if (paint) mesh.setColorAt(i, paint);
       counts.set(key, i + 1);
       if (lightsOn) {
-        // Lamps at the front (−z is forward) and back corners, a beam on the road ahead.
+        // Lamps at the front (−z is forward) and back corners; their pool on the road (nearest few).
         const [hw, hl] = VEHICLE_HALF[route.kind];
         const single = ONE_LAMP.has(name);
         const lampY = lane.y + (single ? 0.95 : Math.min(0.85, VEHICLE_HEIGHT[route.kind] * 0.38));
@@ -447,8 +416,7 @@ export class TrafficView {
           }
           heads++;
         }
-        const width = single ? 2.6 : 4.4;
-        this.beams.setMatrixAt(beams++, matrix.compose(position.set(pose.x + fx2 * hl, lane.y + 0.12, pose.z + fz2 * hl), rotation, scale.set(width, 1, single ? 10 : 15)));
+        this.keepNearHead(d, pose.x + fx2 * hl, lampY, pose.z + fz2 * hl, fx2, fz2, single);
       }
     }
     if (lightsOn) {
@@ -459,8 +427,15 @@ export class TrafficView {
         points.geometry.setDrawRange(0, used);
         (points.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
       }
-      this.beams.count = beams;
-      this.beams.instanceMatrix.needsUpdate = true;
+    }
+    // The nearest headlights light the road (spotlights in the road and ground shaders).
+    const pools = HEADLIGHT_UNIFORMS;
+    const count = lightsOn ? this.nearHeads.length : 0;
+    pools.uHeadCount.value = count;
+    for (let k = 0; k < count; k++) {
+      const h = this.nearHeads[k];
+      pools.uHeadA.value[k].set(h.x, h.y, h.z, this.night * 0.35);
+      pools.uHeadB.value[k].set(h.fx, h.fz, h.single ? 1 : 0, 0);
     }
     this.wet.commit();
     this.cones.commit();
@@ -556,6 +531,17 @@ export class TrafficView {
     }
   }
 
+  /** Keeps the `HEADLIGHTS` nearest headlights (sorted by distance). */
+  private keepNearHead(d: number, x: number, y: number, z: number, fx: number, fz: number, single: boolean): void {
+    const list = this.nearHeads;
+    if (list.length === HEADLIGHTS && d >= list[HEADLIGHTS - 1].d) return;
+    const entry = { d, x, y, z, fx, fz, single };
+    let at = list.length;
+    while (at > 0 && list[at - 1].d > d) at--;
+    list.splice(at, 0, entry);
+    if (list.length > HEADLIGHTS) list.pop();
+  }
+
   dispose(): void {
     for (const mesh of this.meshes.values()) mesh.dispose();
     for (const points of [this.heads, this.tails, this.brakes, this.blinkers]) points.geometry.dispose();
@@ -568,8 +554,6 @@ export class TrafficView {
     this.spray.dispose();
     this.exhaust.dispose();
     this.riders.dispose();
-    this.beams.dispose();
-    this.beamMaterial.dispose();
     this.drivers.dispose();
     this.group.removeFromParent();
   }

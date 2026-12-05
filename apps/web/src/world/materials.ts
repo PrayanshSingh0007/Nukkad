@@ -569,14 +569,14 @@ function facades(material: THREE.MeshLambertMaterial, night: { value: number }, 
 function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, weather: WeatherUniforms): void {
   material.onBeforeCompile = (shader) => {
     addWorldPosition(shader, surfaces);
-    Object.assign(shader.uniforms, weather);
+    Object.assign(shader.uniforms, weather, HEADLIGHT_UNIFORMS);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aRoad;\nvarying vec3 vRoad;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoad = aRoad;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vRoad;\n${WEATHER_PARS_GLSL}\n${KERB_PARS_GLSL}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRoad;\n${WEATHER_PARS_GLSL}\n${KERB_PARS_GLSL}\n${HEADLIGHT_PARS_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${ROAD_GLSL}\n${WET_GLSL}`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkWet;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkWet;\n${HEADLIGHT_GLSL}`)
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -588,15 +588,61 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
          if (nkPaverN.y > 0.0) normal = normalize((viewMatrix * vec4(nkPaverN, 0.0)).xyz);`,
       );
   };
-  material.customProgramCacheKey = () => 'nukkad-roads-11';
+  material.customProgramCacheKey = () => 'nukkad-roads-12';
 }
 
 /** Breaks up the flat ground colour with soft blotches and fine grain. */
+/** How many traffic headlights (the nearest) light the road and ground at night. */
+export const HEADLIGHTS = 8;
+/**
+ * Traffic headlights lighting the road and ground, as spotlights worked out per pixel (no flat
+ * beam decals: those were cut off wherever the road rose above them). A: lamp position (between
+ * the two lamps) and brightness; B: facing (x, z on the ground), 1 for a single lamp (two-wheeler).
+ */
+export const HEADLIGHT_UNIFORMS = {
+  uHeadA: { value: Array.from({ length: HEADLIGHTS }, () => new THREE.Vector4()) },
+  uHeadB: { value: Array.from({ length: HEADLIGHTS }, () => new THREE.Vector4()) },
+  uHeadCount: { value: 0 },
+};
+const HEADLIGHT_PARS_GLSL = /* glsl */ `
+  uniform vec4 uHeadA[${HEADLIGHTS}];
+  uniform vec4 uHeadB[${HEADLIGHTS}];
+  uniform int uHeadCount;
+`;
+/**
+ * The pool each headlight throws ahead: a cone widening to about 25° each side, brightest a few
+ * metres in front and gone by about 30 m, a little warm. Added as light on this surface's colour.
+ */
+const HEADLIGHT_GLSL = /* glsl */ `
+  {
+    float nkHead = 0.0;
+    for (int i = 0; i < ${HEADLIGHTS}; i++) {
+      if (i >= uHeadCount) break;
+      vec4 A = uHeadA[i];
+      vec4 B = uHeadB[i];
+      vec2 rel = vNkWorld.xz - A.xz;
+      float ahead = dot(rel, B.xy);
+      if (ahead <= 0.2) continue;
+      float side = abs(dot(rel, vec2(-B.y, B.x)));
+      float halfW = (B.z > 0.5 ? 0.5 : 1.0) + ahead * 0.36;
+      float cone = 1.0 - smoothstep(halfW * 0.45, halfW, side);
+      float near = smoothstep(0.3, 3.5, ahead);
+      float far = 1.0 / (1.0 + ahead * ahead * 0.03) * (1.0 - smoothstep(14.0, 26.0, ahead));
+      // Only on what lies below the lamps (the road, not a wall's upper floors).
+      float below = 1.0 - smoothstep(0.3, 1.5, vNkWorld.y - A.y);
+      nkHead += cone * near * far * below * A.w * (B.z > 0.5 ? 0.6 : 1.0);
+    }
+    totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.94, 0.84) * nkHead;
+  }
+`;
+
 function groundDetail(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, weather: WeatherUniforms): void {
   material.onBeforeCompile = (shader) => {
     addWorldPosition(shader, surfaces);
-    Object.assign(shader.uniforms, weather);
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${WEATHER_PARS_GLSL}`);
+    Object.assign(shader.uniforms, weather, HEADLIGHT_UNIFORMS);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${WEATHER_PARS_GLSL}\n${HEADLIGHT_PARS_GLSL}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${HEADLIGHT_GLSL}`);
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#include <map_fragment>
@@ -629,7 +675,7 @@ function groundDetail(material: THREE.MeshLambertMaterial, surfaces: SurfaceUnif
        diffuseColor.rgb *= nkShade;`,
     );
   };
-  material.customProgramCacheKey = () => 'nukkad-ground-7';
+  material.customProgramCacheKey = () => 'nukkad-ground-8';
 }
 
 /** Lakes and pools: moving ripples, the sky mirrored at flat angles, and sun glitter. */
