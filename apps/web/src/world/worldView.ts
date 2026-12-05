@@ -81,6 +81,8 @@ export class WorldView {
   private grass: GrassView | null = null;
   private treeVariants = new Uint8Array(0);
   private lampHeads: THREE.MeshBasicMaterial | null = null;
+  /** Street-lamp heads (x, y, z per lamp), for the lamp light in the night haze. */
+  lampHeadPositions: Float32Array | null = null;
   private halos: THREE.Points | null = null;
   private beams: LampBeams | null = null;
   /** Lights mirrored in wet roads: [x, groundY, z, height, r, g, b, width] per light. */
@@ -526,6 +528,7 @@ export class WorldView {
       beamGrounds[i] = py - 0.14;
       this.wetLights.push(px, py - 0.14, pz, y + 4.96 - (py - 0.14), 2.0, 1.3, 0.62, 0.38);
     }
+    this.lampHeadPositions = haloPositions;
     this.beams = new LampBeams(beamHeads, beamGrounds);
     this.group.add(this.beams.mesh);
     this.insects = new LampInsects(beamHeads);

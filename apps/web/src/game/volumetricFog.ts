@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { DepthRenderPass } from './ssr.ts';
 
+/** How many street lamps (the nearest) light the haze. */
+export const LAMPS = 16;
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
 /**
@@ -35,6 +37,9 @@ export class VolumetricFogPass extends Pass {
         uDensity: { value: 0 },
         uFalloff: { value: 0.018 },
         uBase: { value: 0 },
+        uSunOn: { value: 0 },
+        uLamps: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) },
+        uLampCount: { value: 0 },
       },
       vertexShader: VERTEX,
       fragmentShader: /* glsl */ `
@@ -52,6 +57,9 @@ export class VolumetricFogPass extends Pass {
         uniform float uDensity;
         uniform float uFalloff;
         uniform float uBase;
+        uniform float uSunOn;
+        uniform vec4 uLamps[${LAMPS}];
+        uniform int uLampCount;
         varying vec2 vUv;
         float sunAt(vec3 p) {
           if (uHasNear > 0.5) {
@@ -80,18 +88,34 @@ export class VolumetricFogPass extends Pass {
           float stepLen = dist / float(STEPS);
           float lit = 0.0;
           float through = 1.0;
-          for (int i = 0; i < STEPS; i++) {
-            vec3 p = uCam + dir * ((float(i) + jitter) * stepLen);
-            float density = uDensity * exp(-uFalloff * max(p.y - uBase, 0.0));
-            lit += through * density * stepLen * sunAt(p);
-            through *= exp(-density * stepLen);
+          if (uSunOn > 0.5) {
+            for (int i = 0; i < STEPS; i++) {
+              vec3 p = uCam + dir * ((float(i) + jitter) * stepLen);
+              float density = uDensity * exp(-uFalloff * max(p.y - uBase, 0.0));
+              lit += through * density * stepLen * sunAt(p);
+              through *= exp(-density * stepLen);
+            }
+          }
+          // Street lamps in the haze: light from a point falls off with the square of distance, and
+          // along a ray its scattering adds up exactly to (atan(end) − atan(start)) / h, h being
+          // how close the ray passes. Only up to what is in front (so a wall hides a lamp's glow).
+          float lamps = 0.0;
+          float lampLen = d >= 0.99999 ? 180.0 : len;
+          for (int i = 0; i < ${LAMPS}; i++) {
+            if (i >= uLampCount) break;
+            vec4 L = uLamps[i];
+            vec3 toL = L.xyz - uCam;
+            float s0 = dot(toL, dir);
+            float h = max(length(toL - dir * s0), 0.35);
+            float air = uDensity * exp(-uFalloff * max(L.y - uBase, 0.0));
+            lamps += L.w * air * (atan((lampLen - s0) / h) - atan(-s0 / h)) / h;
           }
           // Henyey-Greenstein: haze throws most light forwards (looking towards the sun), a little
           // all round.
           float g = 0.62;
           float c = dot(dir, uSunDir);
           float phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.08 + 0.1;
-          gl_FragColor = vec4(lit * phase, -view.z, 0.0, 1.0);
+          gl_FragColor = vec4(lit * phase, -view.z, lamps, 1.0);
         }`,
       depthTest: false,
       depthWrite: false,
@@ -107,6 +131,7 @@ export class VolumetricFogPass extends Pass {
         uInvProj: { value: new THREE.Matrix4() },
         uSunColor: { value: new THREE.Color() },
         uStrength: { value: 0 },
+        uLampColor: { value: new THREE.Color(1.0, 0.72, 0.42) },
       },
       vertexShader: VERTEX,
       fragmentShader: /* glsl */ `
@@ -117,6 +142,7 @@ export class VolumetricFogPass extends Pass {
         uniform mat4 uInvProj;
         uniform vec3 uSunColor;
         uniform float uStrength;
+        uniform vec3 uLampColor;
         varying vec2 vUv;
         void main() {
           vec3 c = texture2D(tDiffuse, vUv).rgb;
@@ -125,16 +151,18 @@ export class VolumetricFogPass extends Pass {
           float z = -v.z / v.w;
           // 3 × 3 half-size taps, each weighted by how close its distance is to this pixel's.
           float sum = 0.0;
+          float lampSum = 0.0;
           float weights = 0.0;
           for (int y = -1; y <= 1; y++) {
             for (int x = -1; x <= 1; x++) {
-              vec2 s = texture2D(tHalf, vUv + vec2(float(x), float(y)) * uHalfTexel).rg;
+              vec3 s = texture2D(tHalf, vUv + vec2(float(x), float(y)) * uHalfTexel).rgb;
               float w = 1.0 / (0.02 + abs(s.y - z) / max(z, 0.5)) * (x == 0 && y == 0 ? 2.0 : 1.0);
               sum += s.x * w;
+              lampSum += s.z * w;
               weights += w;
             }
           }
-          c += uSunColor * (sum / weights) * uStrength;
+          c += uSunColor * (sum / weights) * uStrength + uLampColor * (lampSum / weights);
           gl_FragColor = vec4(c, 1.0);
         }`,
       depthTest: false,
@@ -177,7 +205,21 @@ export class VolumetricFogPass extends Pass {
     a.uInvProj.value.copy(camera.projectionMatrixInverse);
     a.uSunColor.value.copy(sunColor);
     this.strength = strength;
-    this.enabled = strength > 0.001 && density > 0 && (nearMap !== null || farMap !== null);
+    const sunOn = strength > 0.001 && (nearMap !== null || farMap !== null);
+    m.uSunOn.value = sunOn ? 1 : 0;
+    this.enabled = density > 0 && (sunOn || m.uLampCount.value > 0);
+  }
+
+  /**
+   * The street lamps lighting the haze: (x, y, z, brightness) of the nearest, at most `LAMPS`.
+   * Brightness 0 turns them off (by day).
+   */
+  setLamps(lamps: readonly THREE.Vector4[], count: number): void {
+    const m = (this.march.material as THREE.ShaderMaterial).uniforms;
+    const slots = m.uLamps.value as THREE.Vector4[];
+    const n = Math.min(count, LAMPS);
+    for (let i = 0; i < n; i++) slots[i].copy(lamps[i]);
+    m.uLampCount.value = n;
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
