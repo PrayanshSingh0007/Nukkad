@@ -65,6 +65,10 @@ export class CarLights {
   private right: Lamp | null = null;
   /** The headlights' light in rainy or misty air. */
   private cones: THREE.Group | null = null;
+  /** Between the headlights, in the model's own space; and whether they are on. */
+  private readonly headCentre = new THREE.Vector3();
+  private headSingle = false;
+  private lit = false;
 
   /** Puts the lamps on a vehicle model (its local −z is the front, +z the back). */
   attach(parent: THREE.Object3D, box: THREE.Box3, single: boolean): void {
@@ -81,6 +85,8 @@ export class CarLights {
     this.reverse = lamps(xs.flatMap((x) => [x * 0.6, tailY - 0.08, back]), 0.17);
     this.head = lamps(xs.flatMap((x) => [x * 0.95, headY, front]), single ? 0.28 : 0.34);
     this.cones = headlightConePair(xs.map((x) => new THREE.Vector3(x * 0.95, headY, front)));
+    this.headCentre.set(0, headY, front);
+    this.headSingle = single;
     // Turn signals at the corners (on a two-wheeler: either side of its lamps).
     const side = single ? 0.22 : halfW * 0.93;
     this.left = lamps([-side, headY, front + 0.03, -side, tailY, back - 0.03], 0.16);
@@ -100,6 +106,7 @@ export class CarLights {
     this.group.clear();
     this.tail = this.reverse = this.head = this.left = this.right = null;
     this.cones = null;
+    this.lit = false;
   }
 
   /**
@@ -111,6 +118,7 @@ export class CarLights {
     if (this.left) this.left.points.visible = left;
     if (this.right) this.right.points.visible = right;
     const lit = headlights ?? night > 0.3;
+    this.lit = lit;
     const braking = handbrake || brake > 0.05;
     this.tail.points.visible = braking || lit;
     this.tail.material.color.copy(braking ? BRAKE : TAIL);
@@ -119,5 +127,26 @@ export class CarLights {
     this.head.points.visible = lit;
     this.head.material.color.copy(HEAD);
     if (this.cones) this.cones.visible = lit && night > 0.15 && headlightsVisible();
+  }
+
+  /**
+   * Where your headlights are and which way they shine (world space, the facing flat on the
+   * ground), for their pool of light on the road; false when they are off or not on a vehicle.
+   */
+  headlight(position: THREE.Vector3, facing: THREE.Vector2): boolean {
+    const parent = this.group.parent;
+    if (!this.lit || !parent) return false;
+    parent.updateWorldMatrix(true, false);
+    position.copy(this.headCentre).applyMatrix4(parent.matrixWorld);
+    const e = parent.matrixWorld.elements; // the model's −z axis is its front
+    facing.set(-e[8], -e[10]);
+    if (facing.lengthSq() < 1e-6) return false;
+    facing.normalize();
+    return true;
+  }
+
+  /** A two-wheeler (one lamp). */
+  get single(): boolean {
+    return this.headSingle;
   }
 }

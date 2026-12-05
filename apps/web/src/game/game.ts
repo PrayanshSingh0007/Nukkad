@@ -14,7 +14,7 @@ import { BounceLightPass } from './bounceLight.ts';
 import { LAMPS, VolumetricFogPass } from './volumetricFog.ts';
 import { VolumetricCloudsPass } from './volumetricClouds.ts';
 import { LensRainPass } from './lensRain.ts';
-import { HEADLIGHT_UNIFORMS } from '../world/materials.ts';
+import { HEADLIGHTS, HEADLIGHT_UNIFORMS } from '../world/materials.ts';
 import { StarburstPass } from './starburst.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { FarShadows, installFarShadows } from './farShadows.ts';
@@ -346,6 +346,10 @@ export class Game {
   private nearLampCount = 0;
   /** What lights the haze this frame: the nearest lamps, then the nearest headlights. */
   private readonly hazeLights = Array.from({ length: LAMPS }, () => new THREE.Vector4());
+  private readonly ownHeadAt = new THREE.Vector3();
+  /** Your headlights are first in the road's headlight list this frame (left out of the haze: your car has its own light cones). */
+  private ownHeadInList = false;
+  private readonly ownHeadFacing = new THREE.Vector2();
   private nearLampsAt = new THREE.Vector3(Infinity, 0, 0);
   /** Unreal-style auto exposure (High). */
   private autoExposure: AutoExposurePass | null = null;
@@ -1386,7 +1390,7 @@ export class Game {
       const lampsKept = Math.min(this.nearLampCount, LAMPS - Math.min(4, HEADLIGHT_UNIFORMS.uHeadCount.value));
       for (let k = 0; k < lampsKept; k++) this.hazeLights[k].copy(this.nearLamps[k]);
       let hazeCount = lampsKept;
-      for (let k = 0; k < HEADLIGHT_UNIFORMS.uHeadCount.value && hazeCount < LAMPS; k++) {
+      for (let k = this.ownHeadInList ? 1 : 0; k < HEADLIGHT_UNIFORMS.uHeadCount.value && hazeCount < LAMPS; k++) {
         const head = HEADLIGHT_UNIFORMS.uHeadA.value[k];
         this.hazeLights[hazeCount++].set(head.x, head.y, head.z, this.interior ? 0 : a.night * 15);
       }
@@ -1395,6 +1399,24 @@ export class Game {
       const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.03, 0.06) * (1 - a.night);
       this.volumetricFog?.set(camera, sunDir, this.fogSun, this.view3d.sun, this.farShadows.light, density, 0.018, heightAt(terrain, camera.position.x, camera.position.z) - 3, this.interior ? 0 : sunUp);
     }
+  }
+
+  /** Puts your vehicle's headlights first in the road's headlight list (after the traffic has filled it). */
+  private addOwnHeadlight(player: LocalPlayer): void {
+    this.ownHeadInList = false;
+    if (!(player.vehicle || player.riding) || this.interior || !this.carLights.headlight(this.ownHeadAt, this.ownHeadFacing)) return;
+    this.ownHeadInList = true;
+    const pools = HEADLIGHT_UNIFORMS;
+    const count = Math.min(HEADLIGHTS, pools.uHeadCount.value + 1);
+    for (let k = count - 1; k > 0; k--) {
+      pools.uHeadA.value[k].copy(pools.uHeadA.value[k - 1]);
+      pools.uHeadB.value[k].copy(pools.uHeadB.value[k - 1]);
+    }
+    // About three times the traffic's (it is the light you drive by at night); by day the
+    // pool is lost in the sunlight anyway.
+    pools.uHeadA.value[0].set(this.ownHeadAt.x, this.ownHeadAt.y, this.ownHeadAt.z, 1.1 * Math.max(0.1, this.atmosphere.night));
+    pools.uHeadB.value[0].set(this.ownHeadFacing.x, this.ownHeadFacing.y, this.carLights.single ? 1 : 0, 1.8);
+    pools.uHeadCount.value = count;
   }
 
   /** The nearest street lamps to `at` (refreshed after the camera moves 8 m), with their brightness. */
@@ -1834,6 +1856,8 @@ export class Game {
         const clock = this.remotes.clock;
         const seconds = (clock.ready ? clock.renderTime(now) : Date.now()) / 1000;
         this.physics?.setMovers(this.traffic.update(dt, seconds, player.x, player.z, player.y));
+        // Your own headlights light the road too (first in the list, ahead of the traffic's).
+        this.addOwnHeadlight(player);
         // Traffic you can hear: horns from drivers you are holding up, rushes of passing cars.
         if (!this.interior) {
           const camera = this.view3d.camera;

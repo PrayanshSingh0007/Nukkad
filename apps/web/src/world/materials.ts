@@ -588,7 +588,7 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
          if (nkPaverN.y > 0.0) normal = normalize((viewMatrix * vec4(nkPaverN, 0.0)).xyz);`,
       );
   };
-  material.customProgramCacheKey = () => 'nukkad-roads-12';
+  material.customProgramCacheKey = () => 'nukkad-roads-13';
 }
 
 /** Breaks up the flat ground colour with soft blotches and fine grain. */
@@ -597,7 +597,8 @@ export const HEADLIGHTS = 8;
 /**
  * Traffic headlights lighting the road and ground, as spotlights worked out per pixel (no flat
  * beam decals: those were cut off wherever the road rose above them). A: lamp position (between
- * the two lamps) and brightness; B: facing (x, z on the ground), 1 for a single lamp (two-wheeler).
+ * the two lamps) and brightness; B: facing (x, z on the ground), 1 for a single lamp (two-wheeler),
+ * and how far it reaches (1 or 0 = a traffic headlight; your own car's reach further).
  */
 export const HEADLIGHT_UNIFORMS = {
   uHeadA: { value: Array.from({ length: HEADLIGHTS }, () => new THREE.Vector4()) },
@@ -627,7 +628,8 @@ const HEADLIGHT_GLSL = /* glsl */ `
       float halfW = (B.z > 0.5 ? 0.5 : 1.0) + ahead * 0.36;
       float cone = 1.0 - smoothstep(halfW * 0.45, halfW, side);
       float near = smoothstep(0.3, 3.5, ahead);
-      float far = 1.0 / (1.0 + ahead * ahead * 0.03) * (1.0 - smoothstep(14.0, 26.0, ahead));
+      float reach = ahead / max(B.w, 1.0); // B.w: how far it reaches (1 = traffic's)
+      float far = 1.0 / (1.0 + reach * reach * 0.03) * (1.0 - smoothstep(14.0, 26.0, reach));
       // Only on what lies below the lamps (the road, not a wall's upper floors).
       float below = 1.0 - smoothstep(0.3, 1.5, vNkWorld.y - A.y);
       nkHead += cone * near * far * below * A.w * (B.z > 0.5 ? 0.6 : 1.0);
@@ -675,7 +677,7 @@ function groundDetail(material: THREE.MeshLambertMaterial, surfaces: SurfaceUnif
        diffuseColor.rgb *= nkShade;`,
     );
   };
-  material.customProgramCacheKey = () => 'nukkad-ground-8';
+  material.customProgramCacheKey = () => 'nukkad-ground-9';
 }
 
 /** Lakes and pools: moving ripples, the sky mirrored at flat angles, and sun glitter. */
