@@ -14,6 +14,7 @@ import { BounceLightPass } from './bounceLight.ts';
 import { LAMPS, VolumetricFogPass } from './volumetricFog.ts';
 import { VolumetricCloudsPass } from './volumetricClouds.ts';
 import { LensRainPass } from './lensRain.ts';
+import { StarburstPass } from './starburst.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { FarShadows, installFarShadows } from './farShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
@@ -329,6 +330,8 @@ export class Game {
   private streaks: StreakPass | null = null;
   /** Bounce light by day, lens dirt lit by lamps at night (High). */
   private bounceLight: BounceLightPass | null = null;
+  /** Six-pointed stars on the sun and bright glints (High). */
+  private starburst: StarburstPass | null = null;
   /** Raindrops on the camera lens (High). */
   private lensRain: LensRainPass | null = null;
   private readonly lensLook = new THREE.Vector3();
@@ -1327,7 +1330,8 @@ export class Game {
     u.uBlur.value = this.player?.vehicle ? THREE.MathUtils.smoothstep(this.cinemaKmh, 90, 260) * 0.9 : 0;
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
-    this.lensRain?.update(this.interior || this.photo ? 0 : this.rain, camera.getWorldDirection(this.lensLook).y, dt, now / 1000, camera.aspect);
+    this.lensRain?.update(this.interior || this.photo ? 0 : this.rain, camera.getWorldDirection(this.lensLook).y, dt, now / 1000, camera.aspect, this.player?.vehicle || this.player?.riding ? THREE.MathUtils.smoothstep(this.cinemaKmh, 25, 110) : 0);
+    if (this.starburst) this.starburst.strength = this.interior ? 0 : 5 * (1 - 0.7 * this.atmosphere.night);
     if (this.streaks) this.streaks.strength = this.interior ? 0 : 3.2 * this.atmosphere.night * (1 + 0.5 * this.rain);
     if (this.bounceLight) {
       const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.2) * (1 - this.atmosphere.night);
@@ -1428,6 +1432,7 @@ export class Game {
       this.volumetricFog = null;
       this.volumetricClouds = null;
       this.lensRain = null;
+      this.starburst = null;
       this.atmosphere.sky.uniforms.uCumulus.value = 1;
       this.motionBlur = null;
 
@@ -1485,6 +1490,9 @@ export class Game {
     // Anamorphic streaks off lamps and headlights at night.
     this.streaks = new StreakPass();
     composer.addPass(this.streaks);
+    // Diffraction stars on the sun and on sun glints off glass and chrome.
+    this.starburst = new StarburstPass();
+    composer.addPass(this.starburst);
     // Raindrops on the lens, then the camera's own finishing (grain and vignette over them).
     this.lensRain = new LensRainPass();
     composer.addPass(this.lensRain);

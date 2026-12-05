@@ -15,6 +15,7 @@ const SHADER = {
     uAmount: { value: 0 },
     uTime: { value: 0 },
     uAspect: { value: 1 },
+    uSpeed: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: /* glsl */ `
@@ -22,6 +23,7 @@ const SHADER = {
     uniform float uAmount;
     uniform float uTime;
     uniform float uAspect;
+    uniform float uSpeed;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
@@ -33,12 +35,15 @@ const SHADER = {
       vec2 f = fract(g) - 0.5;
       float h = hash(id + salt);
       if (h > uAmount * share) return vec3(0.0);
-      float life = 6.0 + 10.0 * hash(id + salt + 3.1);
+      // At speed the wind pushes drops outwards and blows them off sooner.
+      float life = (6.0 + 10.0 * hash(id + salt + 3.1)) * (1.0 - 0.75 * uSpeed);
       float age = fract(uTime / life + hash(id + salt + 7.7));
       float grow = smoothstep(0.0, 0.03, age) * (1.0 - smoothstep(0.55, 1.0, age)); // lands, then dries
       vec2 at = (vec2(hash(id + salt + 1.3), hash(id + salt + 2.9)) - 0.5) * 0.6;
-      // A drop is a little taller than wide (it sags).
+      vec2 out_ = normalize((id + 0.5) / cells / vec2(uAspect, 1.0) - 0.5 + 1e-4);
+      // A drop is a little taller than wide (it sags); at speed it stretches outwards.
       vec2 d = (f - at) * vec2(1.0, 0.86);
+      d -= out_ * dot(d, out_) * uSpeed * 0.6;
       float r = size * (0.45 + 0.55 * hash(id + salt + 5.5)) * sqrt(grow);
       if (r < 0.01) return vec3(0.0);
       float l = length(d);
@@ -107,10 +112,11 @@ export class LensRainPass extends ShaderPass {
 
   /**
    * Each frame: how hard it is raining on the lens (0 = none: dry, indoors), how far the camera
-   * looks up (its forward direction's height, −1 … 1), seconds since last frame, the time (s) and
-   * the picture's aspect ratio.
+   * looks up (its forward direction's height, −1 … 1), seconds since last frame, the time (s),
+   * the picture's aspect ratio and how fast you are going (0 still … 1 fast: drops blown outwards).
    */
-  update(rain: number, lookUp: number, dt: number, seconds: number, aspect: number): void {
+  update(rain: number, lookUp: number, dt: number, seconds: number, aspect: number, speed: number): void {
+    this.uniforms.uSpeed.value = speed;
     const wanted = Math.min(1, rain * (0.55 + 0.6 * THREE.MathUtils.smoothstep(lookUp, -0.4, 0.5)));
     // New drops come quickly in rain; the lens dries slowly after.
     const rate = wanted > this.amount ? 0.5 : 1 / 30;
