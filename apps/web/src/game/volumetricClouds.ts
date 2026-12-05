@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 import type { DepthRenderPass } from './ssr.ts';
+import { CLOUD_PATTERN_GLSL, CLOUD_SCALE_M } from '../atmosphere/cloudShadows.ts';
 
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const N = 64;
@@ -80,7 +81,8 @@ function cloudNoise(): THREE.Data3DTexture {
  * shadowing: bright tops, dark grey bellies), with forward scattering (silver linings round the
  * sun), the darker "powder" look of a cloud's edge seen from the shaded side, sky light from above
  * and, at night, the city's orange glow from below. They drift with the wind, close over in rain
- * and fade into the haze far off. Worked out at a third of the size, then laid over the sky (not over
+ * and fade into the haze far off. Where they are comes from the cloud-shadow pattern, so each
+ * shadow on the ground belongs to a cloud overhead. Worked out at a third of the size, then laid over the sky (not over
  * buildings). The sky's own flat puffy clouds are turned off while this runs.
  */
 export class VolumetricCloudsPass extends Pass {
@@ -99,8 +101,8 @@ export class VolumetricCloudsPass extends Pass {
         uSkyTop: { value: new THREE.Color() },
         uHorizon: { value: new THREE.Color() },
         uCityGlow: { value: new THREE.Color() },
-        uWind: { value: new THREE.Vector2() },
-        uCover: { value: 0.4 },
+        uOffset: { value: new THREE.Vector2() },
+        uThreshold: { value: 0.68 },
         uDark: { value: 0 },
         uFlash: { value: 0 },
         uBase: { value: 0 },
@@ -117,28 +119,39 @@ export class VolumetricCloudsPass extends Pass {
         uniform vec3 uSkyTop;
         uniform vec3 uHorizon;
         uniform vec3 uCityGlow;
-        uniform vec2 uWind;
-        uniform float uCover;
+        uniform vec2 uOffset;
+        uniform float uThreshold;
         uniform float uDark;
         uniform float uFlash;
         uniform float uBase;
         varying vec2 vUv;
         const float BOTTOM = 1200.0;
         const float TOP = 2600.0;
+        // The 3D shapes repeat a whole number of times in the cloud pattern's own repeat, so the
+        // wind offset can wrap without a jump.
+        const float SHAPE_M = ${(CLOUD_SCALE_M * 256 / 40).toFixed(1)};
+        const float DETAIL_M = ${(CLOUD_SCALE_M * 256 / 200).toFixed(1)};
+        ${CLOUD_PATTERN_GLSL}
+        /** How much of the sky is cloud over this point's ground footprint (0–1). */
+        float coverAt(vec3 p) {
+          vec2 foot = p.xz - uSunDir.xz / max(uSunDir.y, 0.25) * (p.y - uBase);
+          return smoothstep(uThreshold - 0.05, uThreshold + 0.12, nkCloudPattern(foot, uOffset));
+        }
         // Where the cloud is, 0 = clear air … about 1 = thick.
-        float cloudAt(vec3 p, bool detailed) {
+        float cloudAt(vec3 p, float coverHere, bool detailed) {
           float h = clamp((p.y - uBase - BOTTOM) / (TOP - BOTTOM), 0.0, 1.0);
-          vec3 q = vec3(p.x + uWind.x, p.y, p.z + uWind.y);
-          // Large patches decide where clouds are (bigger clear gaps on fair days). The noise sits
-          // mostly between 0.3 and 0.7: stretched to 0–1 first, so cover means share of sky.
-          float patches = clamp((texture(tNoise, vec3(q.xz / 14000.0, 0.37)).r - 0.3) / 0.4, 0.0, 1.0);
+          vec3 q = vec3(p.x + uOffset.x, p.y, p.z + uOffset.y);
+          // Where clouds are comes from the same drifting pattern as the cloud shadows on the
+          // ground (coverAt): this bit of cloud is over the ground point the sun would cast it onto,
+          // so every shadow belongs to a cloud overhead.
           // Cumulus profile: a flat base, a rounded top that narrows.
           float profile = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.5, 1.0, h));
-          float cover = clamp(uCover + (patches - 0.5) * 0.9, 0.0, 1.0) * profile;
-          float shape = clamp((texture(tNoise, q / 2600.0).r - 0.3) / 0.4, 0.0, 1.0);
+          float cover = coverHere * profile;
+          // The noise sits mostly between 0.3 and 0.7: stretched to 0–1 first.
+          float shape = clamp((texture(tNoise, q / SHAPE_M).r - 0.3) / 0.4, 0.0, 1.0);
           float d = clamp((shape - (1.0 - cover)) / max(cover, 0.05), 0.0, 1.0);
           if (detailed && d > 0.0) {
-            float detail = clamp((texture(tNoise, q / 520.0 + vec3(0.0, 0.0, 0.31)).g - 0.3) / 0.4, 0.0, 1.0);
+            float detail = clamp((texture(tNoise, q / DETAIL_M + vec3(0.0, 0.0, 0.31)).g - 0.3) / 0.4, 0.0, 1.0);
             d = clamp(d - (1.0 - detail) * 0.32 * (1.0 - h * 0.5), 0.0, 1.0);
           }
           return d;
@@ -163,7 +176,8 @@ export class VolumetricCloudsPass extends Pass {
           float sigma = 0.0042 * (1.0 + uDark * 1.5);
           for (int i = 0; i < STEPS; i++) {
             vec3 p = uCam + dir * (t0 + (float(i) + jitter) * stepLen);
-            float d = cloudAt(p, true);
+            float coverHere = coverAt(p);
+            float d = cloudAt(p, coverHere, true);
             if (d <= 0.001) continue;
             // Light reaching this point from the sun: 4 steps towards it, growing.
             // (Deep inside, once little of what is behind still shows, the last answer is kept.)
@@ -173,7 +187,7 @@ export class VolumetricCloudsPass extends Pass {
               vec3 lp = p;
               for (int k = 0; k < 4; k++) {
                 lp += uSunDir * ls;
-                toward += cloudAt(lp, false) * ls;
+                toward += cloudAt(lp, coverHere, false) * ls; // same footprint: it lies along the sun
                 ls *= 1.9;
               }
             }
@@ -231,10 +245,10 @@ export class VolumetricCloudsPass extends Pass {
 
   /**
    * Each frame: the camera; the sun (direction towards it, its light); the sky's colours; the
-   * city's glow on the cloud base (night); how much of the sky is cloud (0–1); how dark (rain, night);
-   * lightning (0–1); the ground level; the time (s).
+   * city's glow on the cloud base (night); the cloud pattern's wind offset and threshold (from
+   * the cloud shadows, lower = more cloud); how dark (rain, night); lightning (0–1); the ground level.
    */
-  set(camera: THREE.PerspectiveCamera, sunDir: THREE.Vector3, sunColor: THREE.Color, top: THREE.Color, horizon: THREE.Color, cityGlow: THREE.Color, cover: number, dark: number, flash: number, ground: number, seconds: number): void {
+  set(camera: THREE.PerspectiveCamera, sunDir: THREE.Vector3, sunColor: THREE.Color, top: THREE.Color, horizon: THREE.Color, cityGlow: THREE.Color, offset: THREE.Vector2, threshold: number, dark: number, flash: number, ground: number): void {
     const u = (this.march.material as THREE.ShaderMaterial).uniforms;
     u.uInvProj.value.copy(camera.projectionMatrixInverse);
     u.uCamWorld.value.copy(camera.matrixWorld);
@@ -244,12 +258,11 @@ export class VolumetricCloudsPass extends Pass {
     u.uSkyTop.value.copy(top);
     u.uHorizon.value.copy(horizon);
     u.uCityGlow.value.copy(cityGlow);
-    u.uCover.value = cover;
+    u.uOffset.value.copy(offset);
+    u.uThreshold.value = threshold;
     u.uDark.value = dark;
     u.uFlash.value = flash;
     u.uBase.value = ground;
-    // The wind carries them west to east-northeast at about 9 m/s (wrapping far away, unseen).
-    u.uWind.value.set((-seconds * 8.5) % 1_820_000, (-seconds * 3.5) % 1_820_000); // a whole number of every noise's repeat
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {

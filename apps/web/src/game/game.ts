@@ -1368,10 +1368,11 @@ export class Game {
       const density = this.interior ? 0 : 0.0018 + 0.0045 * a.mist + 0.0032 * this.rain + 0.0007 * a.night;
       fog.enabled = density > 0;
       fog.set(camera, sunDir, sky.uHorizon.value, this.fogSun.copy(sky.uSunColor.value).multiplyScalar(1.3 * (1 - a.night * 0.85)), density, heightAt(terrain, camera.position.x, camera.position.z) - 3);
-      // The clouds: more of the sky in rain or on a cloudy day; the city lights their base at night.
+      // The clouds: the city lights their base at night (more under a cloudy sky or rain).
       const overcast = Math.max(a.cloud, this.rain);
       this.cityGlow.setRGB(0.07, 0.037, 0.02).multiplyScalar(a.night * (0.5 + 0.8 * overcast));
-      this.volumetricClouds?.set(camera, sunDir, sky.uSunColor.value, sky.uTop.value, sky.uHorizon.value, this.cityGlow, Math.min(1, 0.42 + 0.58 * overcast), Math.max(this.rain, a.night * 0.6), sky.uFlash.value, heightAt(terrain, camera.position.x, camera.position.z), now / 1000);
+      // Placed from the cloud shadows' own pattern (rain closes the sky over further).
+      this.volumetricClouds?.set(camera, sunDir, sky.uSunColor.value, sky.uTop.value, sky.uHorizon.value, this.cityGlow, this.clouds.offset, this.clouds.threshold - 0.32 * this.rain, Math.max(this.rain, a.night * 0.6), sky.uFlash.value, heightAt(terrain, camera.position.x, camera.position.z));
       // Street lamps light the haze at night (more in rain and mist: the air is thicker then).
       this.pickNearLamps(camera.position, this.interior ? 0 : a.night * 45);
       this.volumetricFog?.setLamps(this.nearLamps, this.nearLampCount);

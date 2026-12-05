@@ -2,7 +2,9 @@ import * as THREE from 'three';
 
 /**
  * Cloud shadows drifting over the city by day: soft patches where a cloud is between the sun and
- * the ground, one to three hundred metres across, moving with the wind. The same everywhere at the same
+ * the ground, about three hundred to nine hundred metres across, moving with the wind. On High the
+ * volumetric clouds are placed from this same pattern (projected along the sun), so each shadow
+ * belongs to a cloud you can see. The same everywhere at the same
  * time (from the clock), on everything lit by the sun: buildings, roads, trees, vehicles, people.
  *
  * How: three.js's own lighting code is patched once (before anything compiles) so every lit
@@ -10,13 +12,14 @@ import * as THREE from 'three';
  * GLSL uniform, `nkCloud`, that three.js does not know about; `update` writes it into every
  * shader program each frame (a program keeps its uniform values, and three.js never touches it).
  */
-const SCALE_M = 140;
+export const CLOUD_SCALE_M = 420;
+const SCALE_M = CLOUD_SCALE_M;
 /** The pattern repeats every 256 noise cells, so the wind offset can wrap without a jump. */
 const PERIOD_M = SCALE_M * 256;
 const WIND = new THREE.Vector2(5.2, 2.4); // m/s, from the west-southwest
 
-const PARS = /* glsl */ `
-uniform vec4 nkCloud; // wind offset x, z (m) · strength 0–1 · coverage threshold
+/** The cloud pattern itself (shared with the volumetric clouds): about 0.5 on average, higher where cloud is. */
+export const CLOUD_PATTERN_GLSL = /* glsl */ `
 float nkCloudHash(vec2 p) {
   p = mod(p, 256.0);
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -27,12 +30,21 @@ float nkCloudNoise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(nkCloudHash(i), nkCloudHash(i + vec2(1.0, 0.0)), u.x), mix(nkCloudHash(i + vec2(0.0, 1.0)), nkCloudHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+/** The pattern at a point on the ground (x, z in metres), with the wind's offset. */
+float nkCloudPattern(vec2 xz, vec2 offset) {
+  vec2 p = (xz + offset) / ${SCALE_M.toFixed(1)};
+  return nkCloudNoise(p) * 0.5 + nkCloudNoise(p * 2.0 + 17.0) * 0.3 + nkCloudNoise(p * 4.0 + 41.0) * 0.2;
+}
+`;
+
+const PARS = /* glsl */ `
+uniform vec4 nkCloud; // wind offset x, z (m) · strength 0–1 · coverage threshold
+${CLOUD_PATTERN_GLSL}
 /** 1 = full sun … lower under a cloud. viewPosition: the point in view space. */
 float nkCloudShade(vec3 viewPosition) {
   if (nkCloud.z <= 0.001) return 1.0;
   vec3 world = cameraPosition + transpose(mat3(viewMatrix)) * viewPosition;
-  vec2 p = (world.xz + nkCloud.xy) / ${SCALE_M.toFixed(1)};
-  float n = nkCloudNoise(p) * 0.5 + nkCloudNoise(p * 2.0 + 17.0) * 0.3 + nkCloudNoise(p * 4.0 + 41.0) * 0.2;
+  float n = nkCloudPattern(world.xz, nkCloud.xy);
   return 1.0 - nkCloud.z * smoothstep(nkCloud.w, nkCloud.w + 0.14, n);
 }
 `;
@@ -64,6 +76,9 @@ export class CloudShadows {
   private readonly locations = new WeakMap<object, WebGLUniformLocation | null>();
   /** Current strength (eased), for the HUD-free "is a cloud over me" checks elsewhere. */
   strength = 0;
+  /** The pattern's wind offset (m) and coverage threshold this frame (the volumetric clouds use them). */
+  readonly offset = new THREE.Vector2();
+  threshold = 0.68;
 
   /**
    * strength: 0 (none: night, indoors, phones) … 1; cover: 0 clear … 1 overcast (more of the
@@ -77,6 +92,8 @@ export class CloudShadows {
     const oz = (seconds * WIND.y) % PERIOD_M;
     // The pattern's values sit around 0.5: a lower threshold shades more of the ground.
     const threshold = THREE.MathUtils.lerp(0.68, 0.36, THREE.MathUtils.clamp(cover, 0, 1));
+    this.offset.set(-ox, -oz);
+    this.threshold = threshold;
     const gl = renderer.getContext();
     for (const program of renderer.info.programs ?? []) {
       const glProgram = (program as unknown as { program: WebGLProgram }).program;
