@@ -7,6 +7,7 @@ import { createMaterials } from './materials.ts';
 import type { WorldMaterials } from './materials.ts';
 import { LAMP_HEAD_OFFSET, createPropModels } from './propModels.ts';
 import { LampBeams } from './lampBeams.ts';
+import { FAR_SHADOW_LAYER } from '../game/farShadows.ts';
 import { WetReflections } from './wetReflections.ts';
 import { LampInsects } from './lampInsects.ts';
 import { StringLights } from './stringLights.ts';
@@ -194,7 +195,9 @@ export class WorldView {
     const group = new THREE.Group();
     if (chunk.buildings) {
       const buildings = new THREE.Mesh(meshToGeometry(chunk.buildings), this.materials.buildings);
-      buildings.castShadow = chunk.lod === 0; // far buildings are outside the shadow area anyway
+      // Every chunk's buildings cast shadows: near ones in the sharp map, all in the far one.
+      buildings.castShadow = true;
+      buildings.layers.enable(FAR_SHADOW_LAYER);
       buildings.receiveShadow = true;
       group.add(buildings);
     }

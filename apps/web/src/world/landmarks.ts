@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FAR_SHADOW_LAYER } from '../game/farShadows.ts';
 import { makeProjector } from '@nukkad/shared';
 import { type Door, type TerrainGrid, fitRoom, heightAt, pointInRing } from '@nukkad/worldgen';
 import { setOpenCut, withDoorHole } from './materials.ts';
@@ -449,6 +450,7 @@ export class Landmarks {
     const geometry = parts.geometry();
     const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = shadows;
+    if (shadows) mesh.layers.enable(FAR_SHADOW_LAYER);
     mesh.receiveShadow = true;
     this.group.add(mesh);
     this.disposables.push(geometry, material);

@@ -21,6 +21,14 @@ export class BounceLightPass extends Pass {
   dirt = 0;
   /** The aspect ratio of the picture (so the dirt specks stay round). */
   aspect = 1;
+  /**
+   * Local exposure, as Unreal 5 has it: dark areas are opened up a little and bright ones held
+   * back, judged against the picture's average brightness, so a bright sky keeps its clouds and
+   * deep shade keeps its detail. 0 = off … 1 = full.
+   */
+  local = 0;
+  /** The picture's average brightness (geometric mean, from the auto exposure). */
+  mean = 0.17;
   private readonly a = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   private readonly b = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   /** A much smaller, wider-blurred copy: how much bright light is around, for the lens dirt. */
@@ -77,7 +85,7 @@ export class BounceLightPass extends Pass {
   );
   private readonly add = new FullScreenQuad(
     new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, tBounce: { value: null }, tGlow: { value: null }, uStrength: { value: 0 }, uDirt: { value: 0 }, uAspect: { value: 1 } },
+      uniforms: { tDiffuse: { value: null }, tBounce: { value: null }, tGlow: { value: null }, uStrength: { value: 0 }, uDirt: { value: 0 }, uAspect: { value: 1 }, uLocal: { value: 0 }, uMean: { value: 0.17 } },
       vertexShader: VERTEX,
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse;
@@ -86,6 +94,8 @@ export class BounceLightPass extends Pass {
         uniform float uStrength;
         uniform float uDirt;
         uniform float uAspect;
+        uniform float uLocal;
+        uniform float uMean;
         varying vec2 vUv;
         float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
         // Smudges (big, soft) and specks (small) scattered over the lens.
@@ -109,6 +119,19 @@ export class BounceLightPass extends Pass {
           vec4 blurred = texture2D(tBounce, vUv);
           vec3 around = blurred.rgb;
           float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          // Local exposure: how bright this part of the picture is (the blurred light around,
+          // leaning on the pixel's own where the two differ a lot, so the edge between a dark
+          // building and a bright sky gets no halo), against the whole picture's average.
+          if (uLocal > 0.001) {
+            float la = log(max(dot(around, vec3(0.2126, 0.7152, 0.0722)), 1e-4));
+            float lp = log(max(l, 1e-4));
+            float region = mix(la, lp, smoothstep(0.7, 2.2, abs(lp - la)) * 0.7);
+            float away = log(max(uMean, 1e-4)) - region; // > 0 darker than average, < 0 brighter
+            float adjust = away > 0.0 ? away * 0.2 : away * 0.28;
+            float gain = exp(clamp(adjust * uLocal, -0.45, 0.35));
+            c *= gain;
+            l *= gain;
+          }
           // The spot's own colour (its "albedo" as far as the picture tells), so the bounce takes
           // its tint: a grey wall picks up the warm road, not the road's brightness alone.
           vec3 albedo = c / max(l, 0.04) * 0.5;
@@ -140,7 +163,9 @@ export class BounceLightPass extends Pass {
     add.uniforms.uStrength.value = this.strength;
     add.uniforms.uDirt.value = this.dirt;
     add.uniforms.uAspect.value = this.aspect;
-    if (this.strength > 0.001 || this.dirt > 0.001) {
+    add.uniforms.uLocal.value = this.local;
+    add.uniforms.uMean.value = this.mean;
+    if (this.strength > 0.001 || this.dirt > 0.001 || this.local > 0.001) {
       const copy = this.copy.material as THREE.ShaderMaterial;
       copy.uniforms.tDiffuse.value = readBuffer.texture;
       copy.uniforms.uTexel.value.set(1 / readBuffer.width, 1 / readBuffer.height);
@@ -181,6 +206,7 @@ export class BounceLightPass extends Pass {
     } else {
       add.uniforms.uStrength.value = 0;
       add.uniforms.uDirt.value = 0;
+      add.uniforms.uLocal.value = 0;
     }
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.add.render(renderer);

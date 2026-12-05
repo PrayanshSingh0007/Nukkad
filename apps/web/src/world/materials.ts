@@ -631,13 +631,31 @@ function wind(material: THREE.MeshLambertMaterial, time: { value: number }, rain
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTrunkY;').replace(
       '#include <color_fragment>',
       `#include <color_fragment>
+      float nkLeafy = 1.0;
       #ifdef USE_COLOR
         float nkBark = step(vColor.g * 1.25, vColor.r) * step(vColor.b * 1.15, vColor.g) * step(vColor.r, 0.3);
+        nkLeafy = 1.0 - nkBark;
         if (nkBark > 0.5 && vTrunkY < 1.15) {
           float band = step(0.76, vTrunkY) * step(vTrunkY, 0.92);
           vec3 paint = mix(vec3(0.8, 0.8, 0.76), vec3(0.6, 0.06, 0.05), band);
           diffuseColor.rgb = mix(paint, diffuseColor.rgb, smoothstep(1.06, 1.15, vTrunkY));
         }
+      #endif`,
+    );
+    // Leaves seen against the sun glow through, yellow-green (light passing through a thin
+    // leaf), the way a backlit tree lights up; strongest looking towards the sun, a little on
+    // any side facing away from it. Mostly where sunlight really reaches (the crown's own
+    // shadow lets less through). Needs the sun's light kept by the lighting patch (farShadows.ts).
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      #ifdef NK_SUN_LIT
+      {
+        float nkToward = pow(max(dot(-geometryViewDir, nkSunDir), 0.0), 5.0);
+        float nkAway = max(-dot(geometryNormal, nkSunDir), 0.0);
+        vec3 nkThrough = mix(nkSunOpen * 0.3, nkSunLit, 0.7) * (nkToward * 1.1 + nkAway * 0.22) * nkLeafy;
+        reflectedLight.directDiffuse += nkThrough * BRDF_Lambert(diffuseColor.rgb) * vec3(0.95, 1.2, 0.4);
+      }
       #endif`,
     );
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uRain;\nvarying float vTrunkY;').replace(
@@ -659,7 +677,7 @@ function wind(material: THREE.MeshLambertMaterial, time: { value: number }, rain
        transformed.y += sin(uTime * 3.1 + position.x * 4.0 + position.z * 3.0 + phase) * flutter;`,
     );
   };
-  material.customProgramCacheKey = () => 'nukkad-wind-4';
+  material.customProgramCacheKey = () => 'nukkad-wind-5';
 }
 
 /**

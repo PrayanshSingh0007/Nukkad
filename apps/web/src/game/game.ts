@@ -12,6 +12,7 @@ import { AutoExposurePass } from './autoExposure.ts';
 import { StreakPass } from './streaks.ts';
 import { BounceLightPass } from './bounceLight.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
+import { FarShadows, installFarShadows } from './farShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
 import type { AvatarLook } from '@nukkad/shared';
@@ -241,6 +242,7 @@ const HYSTERESIS_M = 30;
 /** The game itself: loads a place, streams it around the player, and runs the frame loop. */
 // Before any shader is compiled: the sun's light is dimmed under drifting cloud shadows.
 installCloudShadows();
+installFarShadows();
 
 /** The renderer's normal exposure (scene.ts); eye adaptation moves around it. */
 const BASE_EXPOSURE = 1.15;
@@ -309,6 +311,8 @@ export class Game {
   /** Eyes adjusting: > 1 just after stepping out into daylight (glare), < 1 just after going into a dim room. */
   private adapt = 1;
   private readonly reflections: CityReflections;
+  /** A coarse second sun-shadow map about a kilometre across, for buildings far away (High). */
+  private readonly farShadows = new FarShadows();
   /** High only: renders through a glow pass. */
   private composer: EffectComposer | null = null;
   private cinema: ShaderPass | null = null;
@@ -440,6 +444,8 @@ export class Game {
     this.atmosphere = new Atmosphere(this.view3d.scene, this.view3d.sun, this.view3d.ambient);
     this.view3d.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.view3d.scene.add(this.view3d.sun.target);
+    // Far shadows (High): added after the sun, so the sun stays the first directional light.
+    this.view3d.scene.add(this.farShadows.light);
     // What car paint and glass reflect: the sky, the sun and a city skyline (~1 MB on the GPU).
     this.reflections = new CityReflections(this.view3d.renderer);
     this.overlay = new DebugOverlay(
@@ -1173,6 +1179,7 @@ export class Game {
     const changed = renderer.shadowMap.enabled !== on || sun.shadow.mapSize.x !== size;
     renderer.shadowMap.enabled = on;
     sun.castShadow = on;
+    this.farShadows.enabled = on && this.level === 'high';
     Avatar.realShadows = on;
     if (!on || !changed) return;
     sun.shadow.map?.dispose();
@@ -1311,6 +1318,9 @@ export class Game {
       this.bounceLight.strength = this.interior ? 0.45 : sunUp * (1 - 0.5 * this.rain);
       this.bounceLight.dirt = this.interior ? 0 : this.atmosphere.night * (1 + 0.6 * this.rain);
       this.bounceLight.aspect = camera.aspect;
+      // Local exposure: full by day, gentler at night (dark should stay dark there).
+      this.bounceLight.local = 1 - 0.6 * this.atmosphere.night;
+      if (this.autoExposure && this.autoExposure.measured > 0) this.bounceLight.mean = this.autoExposure.measured;
     }
     u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));
     const size = this.view3d.renderer.getDrawingBufferSize(this.ssrSize);
@@ -1431,6 +1441,7 @@ export class Game {
     sun.target.position.set(x, y, z);
     sun.position.set(x + dir.x * 150, y + dir.y * 150, z + dir.z * 150);
     sun.target.updateMatrixWorld();
+    this.farShadows.update(x, y, z, dir, performance.now());
   }
 
   private setStatus(phase: GameStatus['phase'], message: string): void {
