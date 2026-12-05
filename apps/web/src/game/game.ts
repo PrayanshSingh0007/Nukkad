@@ -9,6 +9,7 @@ import { HeightFogPass } from './heightFog.ts';
 import { DepthRenderPass, WetReflectionPass } from './ssr.ts';
 import { HeatHazePass, MotionBlurPass } from './enginePost.ts';
 import { AutoExposurePass } from './autoExposure.ts';
+import { StreakPass } from './streaks.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
 import type { Emote } from '@nukkad/shared';
@@ -316,6 +317,8 @@ export class Game {
   private wetReflections: WetReflectionPass | null = null;
   /** Unreal-style heat haze and camera motion blur (High). */
   private heatHaze: HeatHazePass | null = null;
+  /** Anamorphic light streaks (High). */
+  private streaks: StreakPass | null = null;
   /** Unreal-style auto exposure (High). */
   private autoExposure: AutoExposurePass | null = null;
   private motionBlur: MotionBlurPass | null = null;
@@ -1299,6 +1302,7 @@ export class Game {
     u.uBlur.value = this.player?.vehicle ? THREE.MathUtils.smoothstep(this.cinemaKmh, 90, 260) * 0.9 : 0;
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
+    if (this.streaks) this.streaks.strength = this.interior ? 0 : 3.2 * this.atmosphere.night * (1 + 0.5 * this.rain);
     u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));
     const size = this.view3d.renderer.getDrawingBufferSize(this.ssrSize);
     {
@@ -1346,6 +1350,7 @@ export class Game {
       this.wetReflections = null;
       this.heatHaze = null;
       this.autoExposure = null;
+      this.streaks = null;
       this.motionBlur = null;
 
       return;
@@ -1389,6 +1394,9 @@ export class Game {
     const bloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (width: number, height: number) => bloomSize(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)));
     composer.addPass(bloom);
+    // Anamorphic streaks off lamps and headlights at night.
+    this.streaks = new StreakPass();
+    composer.addPass(this.streaks);
     this.cinema = new ShaderPass(CINEMA_SHADER);
     composer.addPass(this.cinema);
     composer.addPass(new OutputPass());
