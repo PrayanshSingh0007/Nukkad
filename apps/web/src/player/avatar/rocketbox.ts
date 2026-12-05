@@ -134,6 +134,8 @@ interface Garments {
   /** Trousers, skirt (null: the files are missing, only the top can be dyed). */
   bottom: THREE.Texture | null;
   bottomMeanLum: number;
+  /** The person's skin colour in their textures (linear 0–1), to tell skin from clothes in the shader. */
+  skin: THREE.Color;
 }
 
 /** Loads the clothing masks; null (no recolouring) if any top is missing. */
@@ -141,7 +143,7 @@ async function loadTops(): Promise<Garments[] | null> {
   try {
     const response = await fetch(BASE + 'masks.json');
     if (!response.ok) return null;
-    const summary = (await response.json()) as Record<string, { meanLum: number; bottomMeanLum?: number }>;
+    const summary = (await response.json()) as Record<string, { meanLum: number; bottomMeanLum?: number; skin?: [number, number, number] }>;
     const loader = new THREE.TextureLoader();
     const load = async (file: string): Promise<THREE.Texture> => {
       const mask = await loader.loadAsync(file);
@@ -154,7 +156,9 @@ async function loadTops(): Promise<Garments[] | null> {
         const mask = await load(`${BASE}${a.file}_top.png`);
         const bottom = await load(`${BASE}${a.file}_bottom.png`).catch(() => null);
         const info = summary[a.file];
-        return { mask, meanLum: Math.max(0.01, info?.meanLum ?? 0.2), bottom, bottomMeanLum: Math.max(0.01, info?.bottomMeanLum ?? 0.2) };
+        // masks.json measures the texture as stored (sRGB); the shader sees it linear.
+        const skin = info?.skin ? new THREE.Color().setRGB(info.skin[0] / 255, info.skin[1] / 255, info.skin[2] / 255, THREE.SRGBColorSpace) : new THREE.Color().setRGB(0.68, 0.48, 0.38, THREE.SRGBColorSpace);
+        return { mask, meanLum: Math.max(0.01, info?.meanLum ?? 0.2), bottom, bottomMeanLum: Math.max(0.01, info?.bottomMeanLum ?? 0.2), skin };
       }),
     );
   } catch {
@@ -196,6 +200,48 @@ const RIM_PARS = /* glsl */ `
 /** Wet clothes, skin and hair are darker (and glossier: the roughness is lowered in update). */
 const WET_DARKEN = /* glsl */ `
   diffuseColor.rgb *= 1.0 - 0.24 * uWet;
+`;
+/**
+ * Which pixels are skin: close to the person's own skin colour (chroma, and not far off in
+ * brightness), and on the body not inside the clothes masks.
+ */
+const SKIN_PARS = /* glsl */ `
+  uniform vec3 uSkin;
+  uniform float uCloth;
+  float nkSkin = 0.0;
+`;
+const SKIN_FIND = /* glsl */ `
+  {
+    vec3 nkC = diffuseColor.rgb / max(diffuseColor.r + diffuseColor.g + diffuseColor.b, 0.01);
+    vec3 nkS = uSkin / max(uSkin.r + uSkin.g + uSkin.b, 0.01);
+    float nkL = dot(diffuseColor.rgb, vec3(0.333));
+    float nkSL = dot(uSkin, vec3(0.333));
+    nkSkin = (1.0 - smoothstep(0.03, 0.075, length(nkC - nkS))) * smoothstep(0.3, 0.5, nkL / nkSL) * (1.0 - smoothstep(1.7, 2.3, nkL / nkSL));
+  }
+`;
+/**
+ * Skin and cloth under the sun (uses the sun's light kept by the lighting patch, farShadows.ts):
+ * - skin: light bleeds a little past the shadow edge, reddish (light travelling under the skin),
+ *   shadow edges on skin are a touch softer and warmer, and a sharp oily highlight sits on top of
+ *   the broad one;
+ * - cloth: a soft fuzz of light at glancing angles, the way fabric fibres catch it.
+ */
+const SKIN_CLOTH_LIGHT = /* glsl */ `
+  #ifdef NK_SUN_LIT
+  {
+    float nkNdL = dot(geometryNormal, nkSunDir);
+    float nkWrap = max(0.0, (nkNdL + 0.45) / 1.45) - max(0.0, nkNdL);
+    vec3 nkSoft = mix(nkSunLit, nkSunOpen, 0.3);
+    reflectedLight.directDiffuse += nkSoft * nkWrap * BRDF_Lambert(diffuseColor.rgb) * vec3(1.0, 0.5, 0.36) * nkSkin * 1.0;
+    vec3 nkHalf = normalize(nkSunDir + geometryViewDir);
+    float nkFres = 0.04 + 0.96 * pow(1.0 - max(dot(geometryViewDir, nkHalf), 0.0), 5.0);
+    float nkOil = pow(max(dot(geometryNormal, nkHalf), 0.0), 70.0) * nkFres * max(nkNdL, 0.0);
+    reflectedLight.directSpecular += nkSunLit * nkOil * nkSkin * 1.4;
+    float nkNdV = max(dot(geometryNormal, geometryViewDir), 0.0);
+    float nkFuzz = pow(1.0 - nkNdV, 4.0) * max(nkNdL + 0.3, 0.0);
+    reflectedLight.directDiffuse += nkSunLit * nkFuzz * diffuseColor.rgb * 0.35 * (1.0 - nkSkin) * uCloth;
+  }
+  #endif
 `;
 const LOOK_A = new THREE.Vector3();
 const LOOK_B = new THREE.Vector3();
@@ -409,7 +455,11 @@ export class RocketboxPerson {
         this.materials.push(material);
         this.roughness.push((material as THREE.MeshStandardMaterial).roughness ?? 0.7);
         const top = assets.tops?.[this.avatar];
-        this.shade(material, top && /body/i.test(material.name) && (material as THREE.MeshStandardMaterial).map ? top : null);
+        const isBody = /body/i.test(material.name);
+        const textured = !!(material as THREE.MeshStandardMaterial).map;
+        // Skin on the body and the face; cloth sheen on the body (hair cards: neither).
+        const skinned = (isBody || /head/i.test(material.name)) && textured;
+        this.shade(material, top && isBody && textured ? top : null, skinned ? (top?.skin ?? null) : null, isBody && textured);
       }
     });
     this.root.add(body);
@@ -450,11 +500,14 @@ export class RocketboxPerson {
   }
 
   /** Rim light on every material, and on the body the top's dye (one shader each for everyone). */
-  private shade(material: THREE.Material, top: Garments | null): void {
+  private shade(material: THREE.Material, top: Garments | null, skin: THREE.Color | null, cloth: boolean): void {
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uRim = RIM;
       shader.uniforms.uWet = this.wet;
-      let pars = RIM_PARS;
+      shader.uniforms.uSkin = { value: skin ?? new THREE.Color(0, 0, 0) };
+      shader.uniforms.uCloth = { value: cloth ? 1 : 0 };
+      let pars = RIM_PARS + SKIN_PARS;
+      const findSkin = skin ? SKIN_FIND : '';
       let afterMap = WET_DARKEN;
       if (top) {
         shader.uniforms.uTopMask = { value: top.mask };
@@ -475,12 +528,16 @@ export class RocketboxPerson {
         pars += TOP_PARS;
         afterMap = TOP_DYE + WET_DARKEN;
       }
+      // Skin is found from the texture's own colour, before the clothes are dyed (and, on the
+      // body, never inside the clothes masks).
+      const skinFirst = top ? `${findSkin}\n#ifdef USE_MAP\nnkSkin *= (1.0 - texture2D(uTopMask, vMapUv).r) * (1.0 - texture2D(uBottomMask, vMapUv).r);\n#endif` : findSkin;
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <map_fragment>', `#include <map_fragment>\n${afterMap}`)
+        .replace('#include <map_fragment>', `#include <map_fragment>\n${skinFirst}\n${afterMap}`)
         .replace('#include <common>', `#include <common>\n${pars}`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${SKIN_CLOTH_LIGHT}`)
         .replace('#include <opaque_fragment>', `${RIM_LIGHT}\n#include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => (top ? 'nukkad-rocketbox-5-top' : 'nukkad-rocketbox-5');
+    material.customProgramCacheKey = () => `nukkad-rocketbox-6${top ? '-top' : ''}${skin ? '-skin' : ''}`;
     const standard = material as THREE.MeshStandardMaterial;
     standard.envMap = sharedEnv;
     standard.envMapIntensity = envStrength;
