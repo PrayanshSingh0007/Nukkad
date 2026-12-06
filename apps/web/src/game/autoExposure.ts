@@ -40,6 +40,8 @@ export class AutoExposurePass extends Pass {
   );
   private readonly pixels = new Float32Array(SIZE * SIZE * 4);
   private frame = 0;
+  /** A read-back is on its way. */
+  private reading = false;
   private wanted = 1;
   /** The brightness (geometric mean) the game's own exposure is made for: the factor is 1 here. */
   private readonly reference: number;
@@ -57,13 +59,26 @@ export class AutoExposurePass extends Pass {
 
   override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
     this.frame++;
-    if (this.frame % 6 !== 0) return;
+    if (this.frame % 6 !== 0 || this.reading) return;
     (this.quad.material as THREE.ShaderMaterial).uniforms.tDiffuse.value = readBuffer.texture;
     const before = renderer.getRenderTarget();
     renderer.setRenderTarget(this.target);
     this.quad.render(renderer);
-    renderer.readRenderTargetPixels(this.target, 0, 0, SIZE, SIZE, this.pixels);
     renderer.setRenderTarget(before);
+    // Read back without waiting for the GPU (a plain read stalled the frame every 6th time):
+    // the answer comes a frame or two later, which eye adaptation never notices.
+    this.reading = true;
+    renderer
+      .readRenderTargetPixelsAsync(this.target, 0, 0, SIZE, SIZE, this.pixels)
+      .then(() => this.measure())
+      .catch(() => undefined)
+      .finally(() => {
+        this.reading = false;
+      });
+  }
+
+  /** The picture's brightness from the read-back cells, and the exposure it wants. */
+  private measure(): void {
     // Centre-weighted: the middle of the screen counts most (where you look).
     let sum = 0;
     let weights = 0;

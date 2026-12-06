@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { DepthRenderPass } from './ssr.ts';
+import { VOL_COMPOSITE_GLSL, VOL_COMPOSITE_PARS } from './volumetricFog.ts';
 
 /**
  * Exponential height fog with sun inscattering, the way Unreal's "Exponential Height Fog" works:
@@ -39,11 +40,17 @@ const SHADER = {
     uniform float uBase;
     uniform float uMax;
     varying vec2 vUv;
+    ${VOL_COMPOSITE_PARS}
     void main() {
       vec4 colour = texture2D(tDiffuse, vUv);
       float depth = texture2D(tDepth, vUv).r;
-      if (depth >= 0.99999) { gl_FragColor = colour; return; } // the sky
       vec4 view = uInvProj * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+      float nkVolZ = -view.z / view.w;
+      if (depth >= 0.99999) { // the sky: no fog here, but the light in the haze (lamps, the sun)
+        ${VOL_COMPOSITE_GLSL}
+        gl_FragColor = colour;
+        return;
+      }
       vec3 world = (uCamWorld * vec4(view.xyz / view.w, 1.0)).xyz;
       vec3 ray = world - uCam;
       float dist = length(ray);
@@ -57,7 +64,10 @@ const SHADER = {
       // Towards the sun it glows with the sun's light (forward scattering).
       float toSun = max(dot(ray / max(dist, 0.001), uSunDir), 0.0);
       vec3 tint = mix(uFogColor, uSunColor, pow(toSun, 6.0) * 0.85 + pow(toSun, 32.0) * 0.6);
-      gl_FragColor = vec4(mix(colour.rgb, tint, fog), colour.a);
+      colour.rgb = mix(colour.rgb, tint, fog);
+      // Then the sunlight and lamplight scattered in that haze (VolumetricFogPass's buffer).
+      ${VOL_COMPOSITE_GLSL}
+      gl_FragColor = colour;
     }`,
 };
 

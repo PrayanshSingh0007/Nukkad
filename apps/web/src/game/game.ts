@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
@@ -9,13 +8,13 @@ import { HeightFogPass } from './heightFog.ts';
 import { DepthRenderPass, WetReflectionPass } from './ssr.ts';
 import { HeatHazePass, MotionBlurPass } from './enginePost.ts';
 import { AutoExposurePass } from './autoExposure.ts';
-import { StreakPass } from './streaks.ts';
-import { BounceLightPass } from './bounceLight.ts';
+import { STREAK_COMPOSITE_GLSL, STREAK_COMPOSITE_PARS, StreakPass } from './streaks.ts';
+import { BOUNCE_COMPOSITE_GLSL, BOUNCE_COMPOSITE_PARS, BounceLightPass } from './bounceLight.ts';
 import { LAMPS, VolumetricFogPass } from './volumetricFog.ts';
 import { VolumetricCloudsPass } from './volumetricClouds.ts';
-import { LensRainPass } from './lensRain.ts';
+import { LENS_RAIN_GLSL, LENS_RAIN_PARS, LensRain } from './lensRain.ts';
 import { HEADLIGHTS, HEADLIGHT_UNIFORMS } from '../world/materials.ts';
-import { StarburstPass } from './starburst.ts';
+import { STAR_COMPOSITE_GLSL, STAR_COMPOSITE_PARS, StarburstPass } from './starburst.ts';
 import { SOFT_SHADOW_RADIUS } from './softShadows.ts';
 import { FarShadows, installFarShadows } from './farShadows.ts';
 import { CHUNK_SIZE, EMOTES, GAME_HALF_SIZE, FLAG_GROUNDED, FLAG_RIDING, PLACE_COLORS, TICK_HZ } from '@nukkad/shared';
@@ -138,6 +137,10 @@ const CINEMA_SHADER = {
     uniform vec2 uTexel;
     uniform vec3 uGain;
     uniform vec3 uLift;
+    ${BOUNCE_COMPOSITE_PARS}
+    ${STREAK_COMPOSITE_PARS}
+    ${STAR_COMPOSITE_PARS}
+    ${LENS_RAIN_PARS}
     varying vec2 vUv;
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -228,6 +231,15 @@ const CINEMA_SHADER = {
         }
       }
 
+      // Bounce light, local exposure and lens dirt, then the anamorphic streaks and starbursts:
+      // their passes only fill small buffers; they are added here (a full-screen pass each
+      // cost 1–2 ms).
+      ${BOUNCE_COMPOSITE_GLSL}
+      ${STREAK_COMPOSITE_GLSL}
+      ${STAR_COMPOSITE_GLSL}
+      // Raindrops on the lens, seeing the picture through each drop.
+      ${LENS_RAIN_GLSL}
+
       float luma = dot(c, LUMA);
       c = mix(vec3(luma), c, 1.12);                                   // colour
       c = mix(c, c * c * (3.0 - 2.0 * min(c, vec3(1.0))), 0.12);       // gentle contrast below white
@@ -236,6 +248,10 @@ const CINEMA_SHADER = {
       c *= 1.0 - r2 * (0.38 + uBlur * 0.3);                            // vignette, stronger at speed
       c *= 1.0 + (hash(vUv * vec2(1931.0, 1213.0) + fract(uTime * 7.13)) - 0.5) * 0.045; // film grain
       gl_FragColor = vec4(max(c, vec3(0.0)), 1.0);
+      // Tone mapping and the screen's colour space here (this is the last pass, drawn to the
+      // screen), instead of an output pass of its own.
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }`,
 };
 
@@ -334,7 +350,7 @@ export class Game {
   /** Six-pointed stars on the sun and bright glints (High). */
   private starburst: StarburstPass | null = null;
   /** Raindrops on the camera lens (High). */
-  private lensRain: LensRainPass | null = null;
+  private lensRain: LensRain | null = null;
   private readonly lensLook = new THREE.Vector3();
   /** Volumetric 3D clouds in the sky (High). */
   private volumetricClouds: VolumetricCloudsPass | null = null;
@@ -1337,14 +1353,13 @@ export class Game {
     u.uBlur.value = this.player?.vehicle ? THREE.MathUtils.smoothstep(this.cinemaKmh, 90, 260) * 0.9 : 0;
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
-    this.lensRain?.update(this.interior || this.photo ? 0 : this.rain, camera.getWorldDirection(this.lensLook).y, dt, now / 1000, camera.aspect, this.player?.vehicle || this.player?.riding ? THREE.MathUtils.smoothstep(this.cinemaKmh, 25, 110) : 0, this.interior !== null);
+    this.lensRain?.update(this.interior || this.photo ? 0 : this.rain, camera.getWorldDirection(this.lensLook).y, dt, now / 1000, this.player?.vehicle || this.player?.riding ? THREE.MathUtils.smoothstep(this.cinemaKmh, 25, 110) : 0, this.interior !== null);
     if (this.starburst) this.starburst.strength = this.interior ? 0 : 3.5 * (1 - 0.7 * this.atmosphere.night);
     if (this.streaks) this.streaks.strength = this.interior ? 0 : 3.2 * this.atmosphere.night * (1 + 0.5 * this.rain);
     if (this.bounceLight) {
       const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.2) * (1 - this.atmosphere.night);
       this.bounceLight.strength = this.interior ? 0.2 : sunUp * (1 - 0.5 * this.rain);
       this.bounceLight.dirt = this.interior ? 0 : this.atmosphere.night * (1 + 0.6 * this.rain);
-      this.bounceLight.aspect = camera.aspect;
       // Local exposure: full by day, gentler at night (dark should stay dark there).
       this.bounceLight.local = this.interior ? 0.4 : 1 - 0.6 * this.atmosphere.night;
       if (this.autoExposure && this.autoExposure.measured > 0) this.bounceLight.mean = this.autoExposure.measured;
@@ -1487,12 +1502,13 @@ export class Game {
     // Wet roads mirror the street (screen-space reflections), then the height fog.
     this.wetReflections = new WetReflectionPass(scenePass);
     composer.addPass(this.wetReflections);
-    // The fog, then heat shimmer through it.
-    this.heightFog = new HeightFogPass(scenePass);
-    composer.addPass(this.heightFog);
-    // Sunlight scattered in that haze where the sun really reaches: beams between buildings.
+    // Sunlight and lamplight scattered in the haze (its half-size buffer), then the fog, which
+    // adds that light in the same pass.
     this.volumetricFog = new VolumetricFogPass(scenePass);
     composer.addPass(this.volumetricFog);
+    this.heightFog = new HeightFogPass(scenePass);
+    Object.assign(this.heightFog.uniforms, this.volumetricFog.composite);
+    composer.addPass(this.heightFog);
     // Eye adaptation: measures the picture (it passes through untouched).
     this.autoExposure = new AutoExposurePass();
     composer.addPass(this.autoExposure);
@@ -1505,6 +1521,9 @@ export class Game {
     // Ambient occlusion: the soft darkening where walls meet the ground, in corners and under
     // cars, which is most of what makes a scene look solid instead of flat.
     const ao = new GTAOPass(scene, camera, size.x, size.y);
+    // From the scene's own depth (normals worked out from it): no second drawing of the whole
+    // scene just for the occlusion, which cost about 3 ms a frame.
+    ao.setGBuffer(scenePass.depthCopy as THREE.DepthTexture);
     ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.4, thickness: 2.2, scale: 1.15, samples: 12, distanceFallOff: 0.6, screenSpaceRadius: false });
     ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     ao.blendIntensity = 0.9;
@@ -1526,12 +1545,12 @@ export class Game {
     // Diffraction stars on the sun and on sun glints off glass and chrome.
     this.starburst = new StarburstPass();
     composer.addPass(this.starburst);
-    // Raindrops on the lens, then the camera's own finishing (grain and vignette over them).
-    this.lensRain = new LensRainPass();
-    composer.addPass(this.lensRain);
+    // How wet the lens is (the drops are drawn in the cinema pass, under its grain and vignette).
+    this.lensRain = new LensRain();
     this.cinema = new ShaderPass(CINEMA_SHADER);
+    // The effects added in the cinema pass share their uniforms with the passes that fill them.
+    Object.assign(this.cinema.uniforms, this.bounceLight.composite, this.streaks.composite, this.starburst.composite, this.lensRain.composite);
     composer.addPass(this.cinema);
-    composer.addPass(new OutputPass());
     this.composer = composer;
     this.appliedPixelRatio = 0; // sizes are set on the next frame
   }

@@ -11,8 +11,18 @@ const STEPS = 5;
  * (Unreal's convolution bloom gives the same look): the sun, and sun glints off windscreens and
  * chrome, sprout thin six-pointed stars. Only light far brighter than anything lit (over 3 in the
  * HDR picture, the sun disc is about 12) takes part, on a quarter-size buffer: picked out, then
- * smeared along each of three directions in steps that reach twice as far each time, and added.
+ * smeared along each of three directions in steps that reach twice as far each time; the final
+ * camera pass adds them (STAR_COMPOSITE_GLSL).
  */
+export const STAR_COMPOSITE_PARS = /* glsl */ `
+  uniform sampler2D tStar;
+  uniform float uStar;
+`;
+/** Adds the stars to the colour `c` at `vUv` (in the final pass), a touch warm. */
+export const STAR_COMPOSITE_GLSL = /* glsl */ `
+  if (uStar > 0.001) c += texture2D(tStar, vUv).rgb * vec3(1.0, 0.93, 0.82) * uStar;
+`;
+
 export class StarburstPass extends Pass {
   /** 0 = off … 1 = full. */
   strength = 0;
@@ -74,26 +84,16 @@ export class StarburstPass extends Pass {
       transparent: true,
     }),
   );
-  private readonly add = new FullScreenQuad(
-    new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, tStar: { value: null }, uStrength: { value: 0 } },
-      vertexShader: VERTEX,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D tDiffuse;
-        uniform sampler2D tStar;
-        uniform float uStrength;
-        varying vec2 vUv;
-        void main() {
-          vec3 c = texture2D(tDiffuse, vUv).rgb;
-          vec3 s = texture2D(tStar, vUv).rgb;
-          // A touch warmer along the spikes (the blades' diffraction smears colour a little).
-          c += s * vec3(1.0, 0.93, 0.82) * uStrength;
-          gl_FragColor = vec4(c, 1.0);
-        }`,
-      depthTest: false,
-      depthWrite: false,
-    }),
-  );
+  /** What the final camera pass needs to add the stars (STAR_COMPOSITE_GLSL). */
+  readonly composite = {
+    tStar: { value: null as THREE.Texture | null },
+    uStar: { value: 0 },
+  };
+
+  constructor() {
+    super();
+    this.needsSwap = false; // it only fills its own small buffers
+  }
 
   override setSize(width: number, height: number): void {
     const w = Math.max(1, Math.round(width / 4));
@@ -101,11 +101,10 @@ export class StarburstPass extends Pass {
     for (const t of [this.bright, this.a, this.b, this.sum]) t.setSize(w, h);
   }
 
-  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
-    const add = this.add.material as THREE.ShaderMaterial;
-    add.uniforms.tDiffuse.value = readBuffer.texture;
-    add.uniforms.uStrength.value = this.strength;
+  override render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
+    this.composite.uStar.value = 0;
     if (this.strength > 0.001) {
+      const before = renderer.getRenderTarget();
       const pick = this.pick.material as THREE.ShaderMaterial;
       pick.uniforms.tDiffuse.value = readBuffer.texture;
       pick.uniforms.uTexel.value.set(1 / readBuffer.width, 1 / readBuffer.height);
@@ -136,10 +135,10 @@ export class StarburstPass extends Pass {
         renderer.setRenderTarget(this.sum);
         this.gather.render(renderer);
       }
-      add.uniforms.tStar.value = this.sum.texture;
-    } else add.uniforms.uStrength.value = 0;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
-    this.add.render(renderer);
+      this.composite.tStar.value = this.sum.texture;
+      this.composite.uStar.value = this.strength;
+      renderer.setRenderTarget(before);
+    }
   }
 
   override dispose(): void {
@@ -147,6 +146,5 @@ export class StarburstPass extends Pass {
     this.pick.dispose();
     this.smear.dispose();
     this.gather.dispose();
-    this.add.dispose();
   }
 }

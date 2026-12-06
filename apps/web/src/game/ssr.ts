@@ -27,6 +27,11 @@ export class DepthRenderPass extends RenderPass {
     this.copy.setSize(width, height);
   }
 
+  /** The texture the depth is copied into (the same object every frame, filled once drawn). */
+  get depthCopy(): THREE.Texture {
+    return this.copy.texture;
+  }
+
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean): void {
     super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
     const depth = this.renderToScreen ? null : readBuffer.depthTexture;

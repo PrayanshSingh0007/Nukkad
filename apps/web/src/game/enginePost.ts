@@ -149,7 +149,13 @@ export class MotionBlurPass extends DepthPass {
     u.uCamWorld.value.copy(camera.matrixWorld);
     u.uPrevViewProj.value.copy(this.previous);
     u.uAmount.value = amount;
+    // How far the view moved since last frame: when it hardly did (standing, walking, a steady
+    // camera), nothing would blur, so the pass is skipped (a full-screen pass costs ~1–2 ms).
+    let change = 0;
+    const a = this.current.elements;
+    const b = this.previous.elements;
+    for (let i = 0; i < 16; i++) change = Math.max(change, Math.abs(a[i] - b[i]));
     this.previous.copy(this.current);
-    this.enabled = amount > 0.01 && this.source.depth !== null;
+    this.enabled = amount > 0.01 && this.source.depth !== null && change * amount > 0.004;
   }
 }

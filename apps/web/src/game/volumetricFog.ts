@@ -12,9 +12,40 @@ const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(pos
  * sun's shadow maps (the sharp one near you, which has the trees, else the far one with the
  * buildings): lit air glows towards the sun, air in a building's or a tree's shadow doesn't, so
  * beams of light fall between buildings and through leaves, and shadows stand in the haze.
- * Worked out at half size, then laid over the picture with an upscale that respects depth, so a
- * near building's outline doesn't glow.
+ * Worked out at half size; the height fog pass lays it over the picture (VOL_COMPOSITE_GLSL) with
+ * an upscale that respects depth, so a near building's outline doesn't glow.
  */
+export const VOL_COMPOSITE_PARS = /* glsl */ `
+  uniform sampler2D tVolHalf;
+  uniform vec2 uVolTexel;
+  uniform vec3 uVolSunColor;
+  uniform float uVolStrength;
+  uniform vec3 uVolLampColor;
+  uniform float uVolOn;
+`;
+/**
+ * Adds the light in the haze to `colour.rgb` at `vUv`, for a pixel `nkVolZ` metres away: 3 × 3
+ * half-size taps, each weighted by how close its distance is to this pixel's (so a near
+ * building's outline doesn't glow).
+ */
+export const VOL_COMPOSITE_GLSL = /* glsl */ `
+  if (uVolOn > 0.5) {
+    float nkSum = 0.0;
+    float nkLampSum = 0.0;
+    float nkWeights = 0.0;
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        vec3 s = texture2D(tVolHalf, vUv + vec2(float(x), float(y)) * uVolTexel).rgb;
+        float w = 1.0 / (0.02 + abs(s.y - nkVolZ) / max(nkVolZ, 0.5)) * (x == 0 && y == 0 ? 2.0 : 1.0);
+        nkSum += s.x * w;
+        nkLampSum += s.z * w;
+        nkWeights += w;
+      }
+    }
+    colour.rgb += uVolSunColor * (nkSum / nkWeights) * uVolStrength + uVolLampColor * (nkLampSum / nkWeights);
+  }
+`;
+
 export class VolumetricFogPass extends Pass {
   /** 0 = off … 1 = full. */
   strength = 0;
@@ -121,58 +152,23 @@ export class VolumetricFogPass extends Pass {
       depthWrite: false,
     }),
   );
-  private readonly add = new FullScreenQuad(
-    new THREE.ShaderMaterial({
-      uniforms: {
-        tDiffuse: { value: null },
-        tDepth: { value: null },
-        tHalf: { value: null },
-        uHalfTexel: { value: new THREE.Vector2() },
-        uInvProj: { value: new THREE.Matrix4() },
-        uSunColor: { value: new THREE.Color() },
-        uStrength: { value: 0 },
-        uLampColor: { value: new THREE.Color(1.0, 0.72, 0.42) },
-      },
-      vertexShader: VERTEX,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D tDiffuse;
-        uniform sampler2D tDepth;
-        uniform sampler2D tHalf;
-        uniform vec2 uHalfTexel;
-        uniform mat4 uInvProj;
-        uniform vec3 uSunColor;
-        uniform float uStrength;
-        uniform vec3 uLampColor;
-        varying vec2 vUv;
-        void main() {
-          vec3 c = texture2D(tDiffuse, vUv).rgb;
-          float d = texture2D(tDepth, vUv).r;
-          vec4 v = uInvProj * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
-          float z = -v.z / v.w;
-          // 3 × 3 half-size taps, each weighted by how close its distance is to this pixel's.
-          float sum = 0.0;
-          float lampSum = 0.0;
-          float weights = 0.0;
-          for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-              vec3 s = texture2D(tHalf, vUv + vec2(float(x), float(y)) * uHalfTexel).rgb;
-              float w = 1.0 / (0.02 + abs(s.y - z) / max(z, 0.5)) * (x == 0 && y == 0 ? 2.0 : 1.0);
-              sum += s.x * w;
-              lampSum += s.z * w;
-              weights += w;
-            }
-          }
-          c += uSunColor * (sum / weights) * uStrength + uLampColor * (lampSum / weights);
-          gl_FragColor = vec4(c, 1.0);
-        }`,
-      depthTest: false,
-      depthWrite: false,
-    }),
-  );
+  /**
+   * What the height fog pass needs to add this light (it is added there, not in a full-screen
+   * pass of its own): shared uniform objects, see VOL_COMPOSITE_GLSL.
+   */
+  readonly composite = {
+    tVolHalf: { value: null as THREE.Texture | null },
+    uVolTexel: { value: new THREE.Vector2() },
+    uVolSunColor: { value: new THREE.Color() },
+    uVolStrength: { value: 0 },
+    uVolLampColor: { value: new THREE.Color(1.0, 0.72, 0.42) },
+    uVolOn: { value: 0 },
+  };
 
   constructor(source: DepthRenderPass) {
     super();
     this.source = source;
+    this.needsSwap = false; // it only fills its own half-size buffer
   }
 
   override setSize(width: number, height: number): void {
@@ -186,7 +182,6 @@ export class VolumetricFogPass extends Pass {
    */
   set(camera: THREE.PerspectiveCamera, sunDir: THREE.Vector3, sunColor: THREE.Color, near: THREE.DirectionalLight, far: THREE.DirectionalLight | null, density: number, falloff: number, base: number, strength: number): void {
     const m = (this.march.material as THREE.ShaderMaterial).uniforms;
-    const a = (this.add.material as THREE.ShaderMaterial).uniforms;
     m.uInvProj.value.copy(camera.projectionMatrixInverse);
     m.uCamWorld.value.copy(camera.matrixWorld);
     m.uCam.value.setFromMatrixPosition(camera.matrixWorld);
@@ -202,12 +197,12 @@ export class VolumetricFogPass extends Pass {
     m.uDensity.value = density;
     m.uFalloff.value = falloff;
     m.uBase.value = base;
-    a.uInvProj.value.copy(camera.projectionMatrixInverse);
-    a.uSunColor.value.copy(sunColor);
+    this.composite.uVolSunColor.value.copy(sunColor);
     this.strength = strength;
     const sunOn = strength > 0.001 && (nearMap !== null || farMap !== null);
     m.uSunOn.value = sunOn ? 1 : 0;
     this.enabled = density > 0 && (sunOn || m.uLampCount.value > 0);
+    this.composite.uVolOn.value = this.enabled ? 1 : 0;
   }
 
   /**
@@ -222,25 +217,21 @@ export class VolumetricFogPass extends Pass {
     m.uLampCount.value = n;
   }
 
-  override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
-    const depth = this.source.depth;
+  override render(renderer: THREE.WebGLRenderer): void {
     const m = (this.march.material as THREE.ShaderMaterial).uniforms;
-    const a = (this.add.material as THREE.ShaderMaterial).uniforms;
-    m.tDepth.value = depth;
+    m.tDepth.value = this.source.depth;
+    const before = renderer.getRenderTarget();
     renderer.setRenderTarget(this.half);
     this.march.render(renderer);
-    a.tDiffuse.value = readBuffer.texture;
-    a.tDepth.value = depth;
-    a.tHalf.value = this.half.texture;
-    a.uHalfTexel.value.set(1 / this.half.width, 1 / this.half.height);
-    a.uStrength.value = this.strength;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
-    this.add.render(renderer);
+    renderer.setRenderTarget(before);
+    const u = this.composite;
+    u.tVolHalf.value = this.half.texture;
+    u.uVolTexel.value.set(1 / this.half.width, 1 / this.half.height);
+    u.uVolStrength.value = this.strength;
   }
 
   override dispose(): void {
     this.half.dispose();
     this.march.dispose();
-    this.add.dispose();
   }
 }
