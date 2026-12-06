@@ -81,7 +81,7 @@ const SHADER = {
       vec3 c = texture2D(tDiffuse, vUv).rgb;
       if (uAmount < 0.002) { gl_FragColor = vec4(c, 1.0); return; }
       vec3 a = sitting(vUv, 18.0, 0.3, 0.0, 0.5);
-      vec3 b = sitting(vUv + 0.37, 34.0, 0.26, 11.0, 0.3);
+      vec3 b = sitting(vUv + 0.37, 34.0, 0.26, 11.0, 0.2);
       vec3 r = running(vUv, 23.0);
       // The strongest drop at this pixel wins (they don't add up).
       vec3 best = a;
@@ -121,7 +121,7 @@ export class LensRainPass extends ShaderPass {
     // New drops come quickly in rain; the lens dries slowly after.
     const rate = wanted > this.amount ? 0.5 : 1 / 30;
     this.amount += (wanted - this.amount) * Math.min(1, dt * rate * 3);
-    this.uniforms.uAmount.value = this.amount * 0.5;
+    this.uniforms.uAmount.value = this.amount * 0.25;
     this.uniforms.uTime.value = seconds % 10000;
     this.uniforms.uAspect.value = aspect;
     this.enabled = this.amount > 0.003;
