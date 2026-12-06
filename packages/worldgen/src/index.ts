@@ -6,6 +6,7 @@ export type { ElevationSampler } from './terrain/heightGrid.ts';
 export { buildTerrainMesh, heightAt, normalAt } from './terrain/grid.ts';
 export type { TerrainGrid, TerrainMesh } from './terrain/grid.ts';
 export { GROUND_MAP_SIZE, paintGroundMap } from './areas/groundMap.ts';
+export { paintOpenGround } from './areas/openGround.ts';
 export { MINI_MAP_SIZE, paintMiniMap, streetLabels } from './areas/miniMap.ts';
 export type { StreetLabel } from './areas/miniMap.ts';
 export { StreetFinder, namedRoads } from './areas/streets.ts';

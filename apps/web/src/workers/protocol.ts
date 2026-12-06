@@ -40,7 +40,8 @@ export interface ReadyMessage {
   info: WorldInfo;
   terrain: TerrainMesh;
   terrainHeights: TerrainHeights;
-  groundMap: { size: number; pixels: Uint8Array };
+  /** pixels: the ground colours (RGBA); open: 255 where the ground is open earth (no road, path, building or paving). */
+  groundMap: { size: number; pixels: Uint8Array; open: Uint8Array };
   /** The on-screen map picture (north at the top). */
   miniMap: { size: number; pixels: Uint8Array; streets: StreetLabel[] };
   /** Named roads (metres), for the street name on screen. */
