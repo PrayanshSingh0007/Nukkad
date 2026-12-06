@@ -3,7 +3,8 @@ import { CHUNK_SIZE } from '@nukkad/shared';
 import { BENCH_STRIDE, LAMP_STRIDE, TANK_STRIDE, TREE_STRIDE, heightAt } from '@nukkad/worldgen';
 import type { ChunkData, MeshData, PropSet, TerrainGrid } from '@nukkad/worldgen';
 import type { ReadyMessage } from '../workers/protocol.ts';
-import { createMaterials } from './materials.ts';
+import { OPEN_GROUND, createMaterials } from './materials.ts';
+import { LitterView } from './litterView.ts';
 import type { WorldMaterials } from './materials.ts';
 import { LAMP_HEAD_OFFSET, createPropModels } from './propModels.ts';
 import { LampBeams } from './lampBeams.ts';
@@ -70,6 +71,7 @@ export class WorldView {
   readonly counts = { trees: 0, lamps: 0, benches: 0, gateLamps: 0, cables: 0 };
   private readonly materials: WorldMaterials;
   private readonly groundMap: THREE.DataTexture;
+  private readonly openMap: THREE.DataTexture;
   private readonly chunks = new Map<string, THREE.Group>();
   private readonly treeMeshes: (THREE.InstancedMesh | null)[] = [];
   /** Invisible copies of only the trees near you; they exist just to cast sun shadows (layer 1). */
@@ -79,6 +81,7 @@ export class WorldView {
   private treePositions = new Float32Array(0);
   /** Grass tufts around the player (Medium and High). */
   private grass: GrassView | null = null;
+  private litter: LitterView | null = null;
   private treeVariants = new Uint8Array(0);
   private lampHeads: THREE.MeshBasicMaterial | null = null;
   /** Street-lamp heads (x, y, z per lamp), for the lamp light in the night haze. */
@@ -138,6 +141,13 @@ export class WorldView {
     if (kept.length !== tanks.length) ready.props.tanks = new Float32Array(kept);
 
     const { size, pixels } = ready.groundMap;
+    // Open earth, for the ground shader's far-off weed patches.
+    this.openMap = new THREE.DataTexture(ready.groundMap.open, size, size, THREE.RedFormat);
+    this.openMap.magFilter = THREE.LinearFilter;
+    this.openMap.minFilter = THREE.LinearFilter;
+    this.openMap.needsUpdate = true;
+    OPEN_GROUND.uOpenMap.value = this.openMap;
+    OPEN_GROUND.uOpenHalf.value = ready.info.halfSize;
     this.groundMap = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
     this.groundMap.colorSpace = THREE.SRGBColorSpace;
     this.groundMap.magFilter = THREE.LinearFilter;
@@ -171,6 +181,9 @@ export class WorldView {
       const landmarks = this.landmarks;
       this.grass = new GrassView(this.materials.trees, this.terrain, ready.groundMap, this.halfSize, leafy === 2 ? 26 : 14, (x, z) => landmarks.paved(x, z));
       this.group.add(this.grass.mesh);
+      // Rubble and litter on the same open earth.
+      this.litter = new LitterView(this.terrain, ready.groundMap, this.halfSize, (x, z) => landmarks.paved(x, z));
+      this.group.add(this.litter.group);
     }
     // Landmarks with their own name boards don't get the plain shop-style sign as well.
     const boards = this.landmarks.boards;
@@ -238,6 +251,7 @@ export class WorldView {
   /** Refills the shadow-casting trees when you have moved more than 10 m. */
   updateShadowTrees(x: number, z: number, range: number): void {
     this.grass?.update(x, z);
+    this.litter?.update(x, z);
     if (range <= 0) return;
     const at = this.shadowTreesAt;
     if (at && Math.hypot(at[0] - x, at[1] - z) < 10) return;
@@ -336,6 +350,9 @@ export class WorldView {
     this.glowMaterial?.dispose();
     (this.borders.material as THREE.Material).dispose();
     this.groundMap.dispose();
+    this.litter?.dispose();
+    if (OPEN_GROUND.uOpenMap.value === this.openMap) OPEN_GROUND.uOpenMap.value = null;
+    this.openMap.dispose();
     this.group.removeFromParent();
   }
 

@@ -15,7 +15,7 @@ const REFILL_M = 5;
  * as you walk.
  */
 /** A smooth 0–1 noise (for patches of weeds). */
-function patchNoise(x: number, z: number): number {
+export function patchNoise(x: number, z: number): number {
   const ix = Math.floor(x);
   const iz = Math.floor(z);
   const fx = x - ix;
@@ -27,9 +27,13 @@ function patchNoise(x: number, z: number): number {
   const bottom = h(ix, iz + 1) + (h(ix + 1, iz + 1) - h(ix, iz + 1)) * ux;
   return top + (bottom - top) * uz;
 }
-/** Weed colours: dry straw, dusty olive, a fresher green (sRGB 0–1). */
+/**
+ * Weed colours: dry straw, dusty olive, a fresher green (sRGB 0–1). (The tree shader whitewashes
+ * bark-coloured parts near the ground, like painted roadside trunks: straw must stay a little
+ * greener than bark, red under 1.25 × green, or it turns white.)
+ */
 const WEEDS: [number, number, number][] = [
-  [0.54, 0.47, 0.3],
+  [0.53, 0.5, 0.3],
   [0.5, 0.52, 0.3],
   [0.38, 0.47, 0.22],
 ];

@@ -638,12 +638,21 @@ const HEADLIGHT_GLSL = /* glsl */ `
   }
 `;
 
+/**
+ * Where the ground is open earth (see paintOpenGround), as a texture the ground shader reads
+ * to colour weed patches far off, where the 3D tufts (GrassView) end. Set by WorldView.
+ */
+export const OPEN_GROUND = {
+  uOpenMap: { value: null as THREE.Texture | null },
+  uOpenHalf: { value: 1 },
+};
+
 function groundDetail(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, weather: WeatherUniforms): void {
   material.onBeforeCompile = (shader) => {
     addWorldPosition(shader, surfaces);
-    Object.assign(shader.uniforms, weather, HEADLIGHT_UNIFORMS);
+    Object.assign(shader.uniforms, weather, HEADLIGHT_UNIFORMS, OPEN_GROUND);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WEATHER_PARS_GLSL}\n${HEADLIGHT_PARS_GLSL}`)
+      .replace('#include <common>', `#include <common>\n${WEATHER_PARS_GLSL}\n${HEADLIGHT_PARS_GLSL}\nuniform sampler2D uOpenMap;\nuniform float uOpenHalf;`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${HEADLIGHT_GLSL}`);
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -674,10 +683,20 @@ function groundDetail(material: THREE.MeshLambertMaterial, surfaces: SurfaceUnif
        float earth = smoothstep(0.52, 0.75, nkNoise(vNkWorld.xz * 0.045 + 7.0) * 0.7 + nkNoise(vNkWorld.xz * 0.21) * 0.3);
        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 0.84, 0.68), earth * nkBare * 0.75);
        diffuseColor.rgb *= 1.0 - 0.16 * smoothstep(0.6, 0.85, nkNoise(vNkWorld.xz * 0.11 + 31.0)) * nkBare;
+       // Weeds and dry grass on open earth, in patches like the 3D tufts near you (seen from
+       // further off this is all there is of them): olive to dry straw, speckled.
+       {
+         float nkOpen = texture2D(uOpenMap, (vNkWorld.xz + uOpenHalf) / (2.0 * uOpenHalf)).r;
+         float nkPatch = nkNoise(vNkWorld.xz * 0.09) * 0.7 + nkNoise(vNkWorld.xz * 0.35 + 7.1) * 0.3;
+         float nkSpeck = nkNoise(vNkWorld.xz * 2.3);
+         float nkWeeds = smoothstep(0.36, 0.7, nkPatch) * nkOpen * (1.0 - nkGrass) * (0.55 + 0.45 * nkSpeck);
+         vec3 nkWeedCol = mix(vec3(0.11, 0.15, 0.05), vec3(0.24, 0.21, 0.09), nkNoise(vNkWorld.xz * 0.7 + 3.3));
+         diffuseColor.rgb = mix(diffuseColor.rgb, nkWeedCol * (0.8 + 0.4 * blotch), nkWeeds * 0.75);
+       }
        diffuseColor.rgb *= nkShade;`,
     );
   };
-  material.customProgramCacheKey = () => 'nukkad-ground-9';
+  material.customProgramCacheKey = () => 'nukkad-ground-11';
 }
 
 /** Lakes and pools: moving ripples, the sky mirrored at flat angles, and sun glitter. */
