@@ -1385,7 +1385,7 @@ export class Game {
       // Placed from the cloud shadows' own pattern (rain closes the sky over further).
       this.volumetricClouds?.set(camera, sunDir, sky.uSunColor.value, sky.uTop.value, sky.uHorizon.value, this.cityGlow, this.clouds.offset, this.clouds.threshold - 0.32 * this.rain, Math.max(this.rain, a.night * 0.6), sky.uFlash.value, heightAt(terrain, camera.position.x, camera.position.z));
       // Street lamps light the haze at night (more in rain and mist: the air is thicker then).
-      this.pickNearLamps(camera.position, this.interior ? 0 : a.night * 45);
+      this.pickNearLamps(camera.position, this.interior ? 0 : a.night * 34);
       // …and up to 4 of the nearest traffic headlights, dimmer than a street lamp.
       const lampsKept = Math.min(this.nearLampCount, LAMPS - Math.min(4, HEADLIGHT_UNIFORMS.uHeadCount.value));
       for (let k = 0; k < lampsKept; k++) this.hazeLights[k].copy(this.nearLamps[k]);
@@ -1813,6 +1813,7 @@ export class Game {
     }
     // Eyes adjusting after a doorway (exposure eases back to normal over about 2 s).
     this.adapt += (1 - this.adapt) * Math.min(1, dt * 1.5);
+    if (this.autoExposure) this.autoExposure.maxFactor = 1.45 - 0.27 * this.atmosphere.night;
     this.autoExposure?.adapt(dt);
     this.view3d.renderer.toneMappingExposure = BASE_EXPOSURE * this.adapt * (this.autoExposure?.factor ?? 1);
     // Cloud shadows by day (not indoors, not on Low); fewer in rain, when the sky is one grey sheet.

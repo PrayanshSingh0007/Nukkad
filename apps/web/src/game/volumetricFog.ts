@@ -100,7 +100,7 @@ export class VolumetricFogPass extends Pass {
           // along a ray its scattering adds up exactly to (atan(end) − atan(start)) / h, h being
           // how close the ray passes. Only up to what is in front (so a wall hides a lamp's glow).
           float lamps = 0.0;
-          float lampLen = d >= 0.99999 ? 70.0 : len;
+          float lampLen = d >= 0.99999 ? 25.0 : len;
           for (int i = 0; i < ${LAMPS}; i++) {
             if (i >= uLampCount) break;
             vec4 L = uLamps[i];

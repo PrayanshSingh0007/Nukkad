@@ -52,6 +52,8 @@ export class AutoExposurePass extends Pass {
 
   /** The measured brightness last time (for tuning). */
   measured = 0;
+  /** The most it may brighten the picture (lower at night: eyes never fully adapt to a city night). */
+  maxFactor = 1.45;
 
   override render(renderer: THREE.WebGLRenderer, _write: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
     this.frame++;
@@ -76,7 +78,7 @@ export class AutoExposurePass extends Pass {
     }
     this.measured = Math.exp(sum / weights);
     // Only part of the way (exponent 0.55), within limits, so the art direction survives.
-    this.wanted = Math.min(1.45, Math.max(0.62, Math.pow(this.reference / Math.max(0.0005, this.measured), 0.55)));
+    this.wanted = Math.min(this.maxFactor, Math.max(0.62, Math.pow(this.reference / Math.max(0.0005, this.measured), 0.55)));
   }
 
   /** Eases the factor towards what the picture needs: brighter fast, darker slowly. */
