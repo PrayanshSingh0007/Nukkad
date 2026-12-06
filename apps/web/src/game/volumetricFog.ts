@@ -106,7 +106,7 @@ export class VolumetricFogPass extends Pass {
             vec4 L = uLamps[i];
             vec3 toL = L.xyz - uCam;
             float s0 = dot(toL, dir);
-            float h = max(length(toL - dir * s0), 0.35);
+            float h = max(length(toL - dir * s0), 1.5); // (closer than this the exact formula blows up: a headlight beside you)
             float air = uDensity * exp(-uFalloff * max(L.y - uBase, 0.0));
             lamps += L.w * air * (atan((lampLen - s0) / h) - atan(-s0 / h)) / h;
           }

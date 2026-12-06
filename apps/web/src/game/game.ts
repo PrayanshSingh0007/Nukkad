@@ -1392,7 +1392,7 @@ export class Game {
       let hazeCount = lampsKept;
       for (let k = this.ownHeadInList ? 1 : 0; k < HEADLIGHT_UNIFORMS.uHeadCount.value && hazeCount < LAMPS; k++) {
         const head = HEADLIGHT_UNIFORMS.uHeadA.value[k];
-        this.hazeLights[hazeCount++].set(head.x, head.y, head.z, this.interior ? 0 : a.night * 15);
+        this.hazeLights[hazeCount++].set(head.x, head.y, head.z, this.interior ? 0 : a.night * 7);
       }
       this.volumetricFog?.setLamps(this.hazeLights, hazeCount);
       // Beams: the sun above the horizon, more in mist and when the haze is thick.
