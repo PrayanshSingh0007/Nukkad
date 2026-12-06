@@ -4,7 +4,7 @@ import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 /** Three spike directions (each makes two opposite spikes): a six-pointed star, turned a little. */
 const ANGLES = [15, 75, 135].map((d) => THREE.MathUtils.degToRad(d));
-const STEPS = 6;
+const STEPS = 5;
 
 /**
  * Starbursts, the diffraction spikes a camera's aperture blades draw from a very bright point

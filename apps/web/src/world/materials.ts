@@ -425,6 +425,25 @@ const WET_GLSL = /* glsl */ `
   }
 `;
 
+/**
+ * Dry asphalt shines too: looking along a road towards a low sun, the stones in it catch the
+ * light as a broad bright sheen (strongest at a grazing angle, nothing with the sun behind you).
+ * Wet roads have their own sharper mirror (WET_GLSL), so this fades as the road gets wet. Lit by
+ * the sun's light that reaches the road (none in a building's shadow).
+ */
+const DRY_GLARE_GLSL = /* glsl */ `
+  #ifdef NK_SUN_LIT
+  {
+    vec3 nkV = normalize(vNkWorld - cameraPosition);
+    vec3 nkR = reflect(nkV, vec3(0.0, 1.0, 0.0));
+    float nkAlign = max(dot(nkR, normalize(uSunDir)), 0.0);
+    float nkGraze = pow(1.0 - clamp(-nkV.y, 0.0, 1.0), 4.0);
+    // The sun's light that really reaches this bit of road (shadows and clouds included).
+    reflectedLight.directSpecular += nkSunLit * pow(nkAlign, 10.0) * nkGraze * (1.0 - smoothstep(0.05, 0.4, uWet)) * (1.0 - uRain) * 0.2;
+  }
+  #endif
+`;
+
 /** Road markings from (metres across, metres along, half width), plus asphalt grit. */
 const KERB_PARS_GLSL = /* glsl */ `
   float kerbMask(float across, float fw) { return 1.0 - smoothstep(0.22, 0.22 + fw, across); }
@@ -592,6 +611,7 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
       .replace('#include <common>', `#include <common>\nvarying vec3 vRoad;\n${WEATHER_PARS_GLSL}\n${KERB_PARS_GLSL}\n${HEADLIGHT_PARS_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${ROAD_GLSL}\n${WET_GLSL}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkWet;\n${HEADLIGHT_GLSL}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\nif (vRoad.z > 0.0) {\n${DRY_GLARE_GLSL}\n}`)
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -603,7 +623,7 @@ function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, w
          if (nkPaverN.y > 0.0) normal = normalize((viewMatrix * vec4(nkPaverN, 0.0)).xyz);`,
       );
   };
-  material.customProgramCacheKey = () => 'nukkad-roads-13';
+  material.customProgramCacheKey = () => 'nukkad-roads-14';
 }
 
 /** Breaks up the flat ground colour with soft blotches and fine grain. */
