@@ -1337,16 +1337,16 @@ export class Game {
     u.uBlur.value = this.player?.vehicle ? THREE.MathUtils.smoothstep(this.cinemaKmh, 90, 260) * 0.9 : 0;
     u.uTime.value = (now / 1000) % 1000;
     u.uAspect.value = camera.aspect;
-    this.lensRain?.update(this.interior || this.photo ? 0 : this.rain, camera.getWorldDirection(this.lensLook).y, dt, now / 1000, camera.aspect, this.player?.vehicle || this.player?.riding ? THREE.MathUtils.smoothstep(this.cinemaKmh, 25, 110) : 0);
+    this.lensRain?.update(this.interior || this.photo ? 0 : this.rain, camera.getWorldDirection(this.lensLook).y, dt, now / 1000, camera.aspect, this.player?.vehicle || this.player?.riding ? THREE.MathUtils.smoothstep(this.cinemaKmh, 25, 110) : 0, this.interior !== null);
     if (this.starburst) this.starburst.strength = this.interior ? 0 : 5 * (1 - 0.7 * this.atmosphere.night);
     if (this.streaks) this.streaks.strength = this.interior ? 0 : 3.2 * this.atmosphere.night * (1 + 0.5 * this.rain);
     if (this.bounceLight) {
       const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.2) * (1 - this.atmosphere.night);
-      this.bounceLight.strength = this.interior ? 0.45 : sunUp * (1 - 0.5 * this.rain);
+      this.bounceLight.strength = this.interior ? 0.2 : sunUp * (1 - 0.5 * this.rain);
       this.bounceLight.dirt = this.interior ? 0 : this.atmosphere.night * (1 + 0.6 * this.rain);
       this.bounceLight.aspect = camera.aspect;
       // Local exposure: full by day, gentler at night (dark should stay dark there).
-      this.bounceLight.local = 1 - 0.6 * this.atmosphere.night;
+      this.bounceLight.local = this.interior ? 0.4 : 1 - 0.6 * this.atmosphere.night;
       if (this.autoExposure && this.autoExposure.measured > 0) this.bounceLight.mean = this.autoExposure.measured;
     }
     u.uTexel.value.set(1 / Math.max(1, this.view3d.renderer.domElement.width), 1 / Math.max(1, this.view3d.renderer.domElement.height));

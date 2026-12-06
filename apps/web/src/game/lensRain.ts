@@ -113,13 +113,14 @@ export class LensRainPass extends ShaderPass {
   /**
    * Each frame: how hard it is raining on the lens (0 = none: dry, indoors), how far the camera
    * looks up (its forward direction's height, −1 … 1), seconds since last frame, the time (s),
-   * the picture's aspect ratio and how fast you are going (0 still … 1 fast: drops blown outwards).
+   * the picture's aspect ratio, how fast you are going (0 still … 1 fast: drops blown outwards)
+   * and whether you are indoors (the lens is dry within a few seconds).
    */
-  update(rain: number, lookUp: number, dt: number, seconds: number, aspect: number, speed: number): void {
+  update(rain: number, lookUp: number, dt: number, seconds: number, aspect: number, speed: number, indoors = false): void {
     this.uniforms.uSpeed.value = speed;
     const wanted = Math.min(1, rain * (0.55 + 0.6 * THREE.MathUtils.smoothstep(lookUp, -0.4, 0.5)));
     // New drops come quickly in rain; the lens dries slowly after.
-    const rate = wanted > this.amount ? 0.5 : 1 / 30;
+    const rate = wanted > this.amount ? 0.5 : indoors ? 0.4 : 1 / 30; // indoors you wipe the lens
     this.amount += (wanted - this.amount) * Math.min(1, dt * rate * 3);
     this.uniforms.uAmount.value = this.amount * 0.25;
     this.uniforms.uTime.value = seconds % 10000;
