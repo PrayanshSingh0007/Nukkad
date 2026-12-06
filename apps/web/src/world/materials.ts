@@ -125,6 +125,7 @@ const FACADE_PARS_GLSL = /* glsl */ `
 
 const FACADE_GLSL = /* glsl */ `
   vec3 nkEmit = vec3(0.0);
+  float nkChajja = 0.0; // share of direct sunlight a sunshade or balcony slab takes away here
   if (vWin.z > 0.5) { // 0 = no facade data (far buildings, roofs)
     int style = int(vWin.z + 0.5) - 1;
     vec2 fw = fwidth(vWin.xy);
@@ -303,8 +304,6 @@ const FACADE_GLSL = /* glsl */ `
     // is added as its own light and stays bright even when the wall is in shade.
     vec3 glass = inside * inLight * (1.0 - fres);
     vec3 reflection = skyRef * fres;
-    // Shadow of the sunshade on the top of the pane (daytime).
-    if (kind == 0) glass *= 1.0 - 0.45 * smoothstep(0.78, 0.9, v) * day;
     // Balcony railing at the front: bars you can see through, or a solid low wall.
     if (kind == 1) {
       float rail = step(v, 0.34);
@@ -323,6 +322,21 @@ const FACADE_GLSL = /* glsl */ `
 
     diffuseColor.rgb = mix(wall, frame, open);
     diffuseColor.rgb = mix(diffuseColor.rgb, glass, glassMask);
+    // Sunshades (chajjas, ~0.45 m deep) and balcony slabs (~1.2 m) throw a shadow down the wall
+    // and over the window that follows the sun: longer when the sun is high or comes along the
+    // wall, nothing when the wall faces away (it is all in shade then). Taken off the direct
+    // sunlight only (lights_fragment_end), so a wall already in a building's shadow is not
+    // darkened twice. A floor is about 3 m.
+    {
+      float nkFace = dot(uLightDir, normalize(vNkNormal));
+      if (nkFace > 0.03 && (kind == 0 || kind == 1 || kind == 4)) {
+        float nkDepth = kind == 1 ? 1.2 : 0.45;
+        float nkTop = kind == 1 ? box.w + 0.06 : box.w + 0.045;
+        float nkDrop = min(nkDepth * max(uLightDir.y, 0.0) / nkFace / 3.0, 0.8);
+        float nkBand = nkRect(cell, vec4(box.x - 0.05, nkTop - nkDrop, box.z + 0.05, nkTop), fw) * fade * above;
+        nkChajja = 0.85 * nkBand * smoothstep(0.03, 0.2, nkFace);
+      }
+    }
     // At night lit rooms shine by themselves (the sun is gone).
     vec3 glow = mix(room, clothCol * 0.75, cloth) * lamp * (1.0 - shutter) * (1.0 - bar);
     // Shops at night blaze like real ones (bright tube lights, goods on display) and are bright
@@ -561,9 +575,10 @@ function facades(material: THREE.MeshLambertMaterial, night: { value: number }, 
       .replace('#include <common>', `#include <common>\nvarying vec3 vWin;\nuniform float uNight;\nuniform vec3 uLightDir;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHorizon;\nuniform float uSkyGain;\nuniform float uRain;\nuniform float uNkTime;\n${FACADE_PARS_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${BUILDING_PHOTO_GLSL}\ndiffuseColor.rgb *= 1.0 - 0.16 * uRain; // wet plaster\n${FACADE_GLSL}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkEmit;')
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${PLASTER_RELIEF_GLSL}`);
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${PLASTER_RELIEF_GLSL}`)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 1.0 - nkChajja;');
   };
-  material.customProgramCacheKey = () => 'nukkad-facades-15';
+  material.customProgramCacheKey = () => 'nukkad-facades-16';
 }
 
 function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, weather: WeatherUniforms): void {
