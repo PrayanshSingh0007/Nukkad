@@ -176,7 +176,19 @@ const fragmentShader = /* glsl */ `
     }
 
     float moon = dot(dir, uMoonDir);
-    color = mix(color, vec3(0.92, 0.94, 1.0), smoothstep(0.9994, 0.9997, moon) * uNight);
+    // The moon: its darker "seas" (maria), a slightly darker rim, and a soft halo in the haze.
+    {
+      float disc = smoothstep(0.9994, 0.9997, moon);
+      vec3 mu = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)) + vec3(1e-4, 0.0, 0.0));
+      vec3 mv = cross(mu, uMoonDir);
+      vec3 off = dir - uMoonDir * moon;
+      vec2 q = vec2(dot(off, mu), dot(off, mv)) / 0.03; // −1 … 1 across the disc
+      float seas = smoothstep(0.5, 0.7, noise2(q * 2.2 + 3.1) * 0.65 + noise2(q * 5.0 + 9.7) * 0.35);
+      float rim = 1.0 - 0.28 * dot(q, q);
+      vec3 face = vec3(0.92, 0.94, 1.0) * rim * (1.0 - 0.32 * seas);
+      color = mix(color, face, disc * uNight);
+      color += vec3(0.55, 0.6, 0.75) * (pow(max(moon, 0.0), 900.0) * 0.12 + pow(max(moon, 0.0), 60.0) * 0.025) * uNight * (1.0 - disc) * (1.0 - uRain * 0.8);
+    }
 
     vec3 cell = floor(dir * 220.0);
     float starSeed = hash(cell);
