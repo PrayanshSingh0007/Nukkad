@@ -27,6 +27,16 @@ The owner can no longer use the model that did most of this work, so this sectio
 4. **Speed feel extras** the owner would like: skid marks, tyre smoke, real motion blur.
 5. **Roads:** lane markings on flyover decks; smoother junctions.
 
+## Ultra-realism plan (2026-12-07) — owner: "make a plan first and follow that plan to make the game ultra AAA and ultra Realistic"
+
+What looked least real in game (10:00, checked by screenshots): building windows are painted flat on the wall (no depth), and car paint and glass reflect a made-up sky band instead of the real street, so cars look plastic. Roads and people are already close. In order:
+
+1. **Buildings — deep windows.** The glass sits back in the wall (parallax, no new triangles): the side and top reveals show, one lit by the sun and one in shade, and the reveal throws a sun shadow onto the glass. Sills, sunshades and frames get their own normals so they catch light.
+2. **Real reflections (like GTA's / Unreal's reflection captures).** A small cube map of the real street is captured around the camera (one face per frame, High only) and blurred for rough surfaces; car paint, car glass, chrome and office glass reflect it.
+3. **Cars sit on the road.** Soft contact shadow and darker ground under every car and bike; glass you can partly see into.
+4. **Roads up close.** Asphalt grain catching a low sun, raised worn lane paint, crumbling edges.
+5. **Check** each at day, golden hour, night and rain; keep High near 15 ms a frame on the Mac and Medium unchanged; commit and push after each step.
+
 ## Engine-style rendering, in the browser (2026-12-04)
 
 - **Time-of-day colour grading** (cinema pass, `uGain`/`uLift`): golden hour warm, blue hour cool, night teal shadows with warm lights. Checked in game at dusk.
@@ -57,6 +67,7 @@ The owner can no longer use the model that did most of this work, so this sectio
   - **Motion blur is skipped** when the view hardly moved since the last frame (standing still, a steady camera).
   - **Auto exposure reads back asynchronously** (`readRenderTargetPixelsAsync`), so it no longer stalls every 6th frame waiting for the GPU.
   - Checked in game: day, golden hour, night (lamp haze), rain, indoors; no shader errors; the picture looks the same. Timings in this session's browser are noisy (its pane is hidden, so the page runs as a background page): whole frames ranged 14.7–19.6 ms, so the steady draw-only medians are the numbers to trust.
+- **Rainy nights not milky (2026-12-07)**: the glow street lamps and headlights put into the haze is divided by (1 + 1.2 × rain), since rain already thickens the haze by itself. The lower half of a rainy 21:30 street went from a mean brightness of about 79 to 45 (of 255). Checked in game.
 - **Frame time check (2026-12-06, M1 Max, 1536 × 1152 canvas)**: High 15–19 ms (noon about 18.7, night about 15.3) — over the 16.7 ms of 60 fps at noon; it was about 12 ms before this run of effects. Medium 6.3–6.6 ms and no shader errors after the latest shader changes (headlight pools, weeds, litter also run there). Per-pass costs could not be measured reliably: toggling passes is within the noise (one even came out negative) and `EXT_disjoint_timer_query_webgl2` reports 77 ms of passes for an 18 ms frame on this Mac. The frame governor lowers the render scale when frames run long. Next: find the costliest High passes another way (e.g. render each pass alone many times) and trim.
 - **Dry asphalt glare** (road shader `DRY_GLARE_GLSL`, `nukkad-roads-14`): looking along a road towards a low sun, dry asphalt shines with a broad sheen (a soft lobe around the sun's mirror direction, strongest at grazing angles), fading as the road gets wet (the wet mirror takes over) and in rain. It uses the sun's light that really reaches the road (`nkSunLit`, at `lights_fragment_end`), so roads in a building's shadow don't glare. Checked in game at 16:48 looking into the sun.
 - **Starbursts toned down**: a nearby car's sun glint threw spikes across a third of the screen. Five smear steps (was six: spikes half as long) and strength 3.5 (was 5).

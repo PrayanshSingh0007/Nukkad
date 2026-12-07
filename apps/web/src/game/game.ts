@@ -1400,14 +1400,14 @@ export class Game {
       // Placed from the cloud shadows' own pattern (rain closes the sky over further).
       this.volumetricClouds?.set(camera, sunDir, sky.uSunColor.value, sky.uTop.value, sky.uHorizon.value, this.cityGlow, this.clouds.offset, this.clouds.threshold - 0.32 * this.rain, Math.max(this.rain, a.night * 0.6), sky.uFlash.value, heightAt(terrain, camera.position.x, camera.position.z));
       // Street lamps light the haze at night (more in rain and mist: the air is thicker then).
-      this.pickNearLamps(camera.position, this.interior ? 0 : a.night * 34);
+      this.pickNearLamps(camera.position, this.interior ? 0 : (a.night * 34) / (1 + 1.2 * this.rain)); // rain thickens the haze by itself
       // …and up to 4 of the nearest traffic headlights, dimmer than a street lamp.
       const lampsKept = Math.min(this.nearLampCount, LAMPS - Math.min(4, HEADLIGHT_UNIFORMS.uHeadCount.value));
       for (let k = 0; k < lampsKept; k++) this.hazeLights[k].copy(this.nearLamps[k]);
       let hazeCount = lampsKept;
       for (let k = this.ownHeadInList ? 1 : 0; k < HEADLIGHT_UNIFORMS.uHeadCount.value && hazeCount < LAMPS; k++) {
         const head = HEADLIGHT_UNIFORMS.uHeadA.value[k];
-        this.hazeLights[hazeCount++].set(head.x, head.y, head.z, this.interior ? 0 : a.night * 7);
+        this.hazeLights[hazeCount++].set(head.x, head.y, head.z, this.interior ? 0 : (a.night * 7) / (1 + 1.2 * this.rain));
       }
       this.volumetricFog?.setLamps(this.hazeLights, hazeCount);
       // Beams: the sun above the horizon, more in mist and when the haze is thick.
