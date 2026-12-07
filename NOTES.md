@@ -35,6 +35,7 @@ What looked least real in game (10:00, checked by screenshots): building windows
 2. **Real reflections (like GTA's / Unreal's reflection captures).** A small cube map of the real street is captured around the camera (one face per frame, High only) and blurred for rough surfaces; car paint, car glass, chrome and office glass reflect it.
 3. **Cars sit on the road.** Soft contact shadow and darker ground under every car and bike; glass you can partly see into.
 4. **Roads up close.** Asphalt grain catching a low sun, raised worn lane paint, crumbling edges.
+   - *Step 1 done (2026-12-07):* facade shader `nukkad-facades-17`. Glass and frames sit 20 cm back in homes, 15 cm in strip windows, 30 cm in shopfronts (curtain walls and balconies stay flush). The view ray is followed into the hole: the reveal it hits shows, with its own normal (jambs sideways, head down, sill up; stone sill inside). Each point in the hole walks towards the sun back to the wall face; if that lands on wall it is in shadow. So a morning sun throws L-shaped shadows onto the glass. With the sun behind the wall nothing in the hole is sunlit. From below, the sunshade's underside hides the top of the window (half turned down, lit by the street). Checked in game at 9:30 (sunlit) and 15:30 (shade), up close and far; no shader errors.
 5. **Check** each at day, golden hour, night and rain; keep High near 15 ms a frame on the Mac and Medium unchanged; commit and push after each step.
 
 ## Engine-style rendering, in the browser (2026-12-04)

@@ -126,6 +126,8 @@ const FACADE_PARS_GLSL = /* glsl */ `
 const FACADE_GLSL = /* glsl */ `
   vec3 nkEmit = vec3(0.0);
   float nkChajja = 0.0; // share of direct sunlight a sunshade or balcony slab takes away here
+  vec3 nkRevN = vec3(0.0, 0.0, 1.0); // a window reveal's own normal (world) where one is seen…
+  float nkRevW = 0.0;                // …and how much of this pixel it covers
   if (vWin.z > 0.5) { // 0 = no facade data (far buildings, roofs)
     int style = int(vWin.z + 0.5) - 1;
     vec2 fw = fwidth(vWin.xy);
@@ -201,10 +203,33 @@ const FACADE_GLSL = /* glsl */ `
     }
 
     // ---- The opening: frame, sill, sunshade.
+    // The glass and its frame sit back in the wall (about 20 cm in homes, 30 cm for shopfronts),
+    // as in real masonry: looking at a window from the side you see one reveal and not the other;
+    // from below, the head; from above, the sill. No triangles: the view ray is followed into the
+    // hole. A floor is about 3.1 m, a window column about 2.6 m (as for the rooms behind).
+    vec3 V = normalize(vNkWorld - cameraPosition);
+    vec3 nrm = normalize(vNkNormal);
+    vec3 T = vec3(-nrm.z, 0.0, nrm.x);
+    float facing = max(0.02, -dot(V, nrm));
+    float recess = kind == 0 ? 0.2 : (kind == 2 ? 0.3 : (kind == 4 ? 0.15 : 0.0));
+    vec2 dCell = vec2(dot(V, T) / 2.6, V.y / 3.1) / max(facing, 0.12) * recess; // shift at the glass
+    vec2 cellG = cell + dCell;
     float open = nkRect(cell, box, fw) * fade * above;
+    // Where the ray leaves the hole through a side before reaching the glass (0..1 of the way).
+    float txR = dCell.x > 1e-5 ? (box.z - cell.x) / dCell.x : (dCell.x < -1e-5 ? (box.x - cell.x) / dCell.x : 2.0);
+    float tyR = dCell.y > 1e-5 ? (box.w - cell.y) / dCell.y : (dCell.y < -1e-5 ? (box.y - cell.y) / dCell.y : 2.0);
+    float tEnd = clamp(min(txR, tyR), 0.0, 2.0);
+    float rev = open * (1.0 - smoothstep(0.96, 1.0, tEnd)) * step(0.001, recess);
+    // The side it hits faces back into the hole: a jamb faces sideways, the head down, the sill up.
+    vec3 revN = txR < tyR ? -sign(dCell.x) * T : vec3(0.0, -sign(dCell.y), 0.0);
+    // Plaster of the reveal, darker deep in towards the frame (light reaches in less).
+    vec3 revCol = wall * mix(0.95, 0.72, clamp(tEnd, 0.0, 1.0));
+    if (txR >= tyR && dCell.y < 0.0) revCol = mix(revCol, vec3(0.62, 0.6, 0.56), 0.5); // stone sill inside
+    nkRevN = revN;
+    nkRevW = rev;
     vec2 ft = (kind == 3 ? vec2(0.012, 0.014) : vec2(0.03, 0.028)) + fw * 0.5;
     vec4 inner = vec4(box.xy + ft, box.zw - ft);
-    float glassMask = nkRect(cell, inner, fw) * fade * above;
+    float glassMask = nkRect(cellG, inner, fw) * open * (1.0 - rev);
     vec3 frame = (style == 0 || style == 1 || style == 4) && tone2 > 0.35 ? vec3(0.82, 0.8, 0.76) : vec3(0.12, 0.13, 0.14);
     if (kind == 1) frame = wall * 0.7;
     if (kind == 0 || kind == 4) {
@@ -227,14 +252,10 @@ const FACADE_GLSL = /* glsl */ `
     }
 
     // ---- Behind the glass: a ray-traced box room.
-    vec3 V = normalize(vNkWorld - cameraPosition);
-    vec3 nrm = normalize(vNkNormal);
-    vec3 T = vec3(-nrm.z, 0.0, nrm.x);
-    float facing = max(0.02, -dot(V, nrm));
     vec3 rd = vec3(dot(V, T) / 2.6, V.y / 3.1, facing / depth);
-    vec3 tA = (step(0.0, rd) - vec3(cell, 0.0)) / (rd + vec3(1e-5));
+    vec3 tA = (step(0.0, rd) - vec3(cellG, 0.0)) / (rd + vec3(1e-5));
     float tHit = min(tA.x, min(tA.y, tA.z));
-    vec3 hit = vec3(cell, 0.0) + rd * tHit;
+    vec3 hit = vec3(cellG, 0.0) + rd * tHit;
     vec3 paint = mix(vec3(0.86, 0.82, 0.74), nkPalette(tone2 * 5.0), 0.3);
     vec3 room;
     if (tHit == tA.z) { // back wall
@@ -257,8 +278,8 @@ const FACADE_GLSL = /* glsl */ `
     room *= mix(1.0, 0.5, clamp(hit.z, 0.0, 1.0));
 
     // Curtains just behind the glass (homes), blinds from the top (offices), grill bars (schools).
-    float u = (cell.x - inner.x) / (inner.z - inner.x);
-    float v = (cell.y - inner.y) / (inner.w - inner.y);
+    float u = (cellG.x - inner.x) / (inner.z - inner.x);
+    float v = (cellG.y - inner.y) / (inner.w - inner.y);
     float cloth = 0.0;
     vec3 clothCol = mix(vec3(0.78, 0.76, 0.72), nkPalette(tone * 4.0 + 0.2), 0.4);
     if (kind == 0 && style != 5) {
@@ -322,6 +343,18 @@ const FACADE_GLSL = /* glsl */ `
 
     diffuseColor.rgb = mix(wall, frame, open);
     diffuseColor.rgb = mix(diffuseColor.rgb, glass, glassMask);
+    diffuseColor.rgb = mix(diffuseColor.rgb, revCol, rev);
+    // Seen from below, the underside of the sunshade (about 45 cm deep) hides the top of the
+    // window behind it: a band in its own shade (facing down, lit only by the street and sky).
+    if ((kind == 0 || kind == 4) && V.y > 0.0) {
+      float drop = min(0.45 * V.y / facing / 3.1, 0.3);
+      float under = nkRect(cell, vec4(box.x - 0.05, box.w - drop, box.z + 0.05, box.w), fw) * fine * above;
+      // Lit mostly by light bounced up off the street, so only half turned down.
+      diffuseColor.rgb = mix(diffuseColor.rgb, wall * 1.05, under);
+      glassMask *= 1.0 - under;
+      nkRevN = mix(nkRevN, normalize(nrm - vec3(0.0, 1.0, 0.0)), under);
+      nkRevW = max(nkRevW, under * 0.8);
+    }
     // Sunshades (chajjas, ~0.45 m deep) and balcony slabs (~1.2 m) throw a shadow down the wall
     // and over the window that follows the sun: longer when the sun is high or comes along the
     // wall, nothing when the wall faces away (it is all in shade then). Taken off the direct
@@ -336,6 +369,18 @@ const FACADE_GLSL = /* glsl */ `
         float nkBand = nkRect(cell, vec4(box.x - 0.05, nkTop - nkDrop, box.z + 0.05, nkTop), fw) * fade * above;
         nkChajja = 0.85 * nkBand * smoothstep(0.03, 0.2, nkFace);
       }
+      // The edges of the hole shade the glass and the reveals: from each point inside, walk
+      // towards the sun back out to the face of the wall; if that lands on wall, the sun is hidden.
+      if (nkFace > 0.03 && recess > 0.0) {
+        float d = recess * (rev > 0.5 ? clamp(tEnd, 0.0, 1.0) : 1.0);
+        vec2 at = rev > 0.5 ? cell + dCell * clamp(tEnd, 0.0, 1.0) : cellG;
+        vec2 toSun = vec2(dot(uLightDir, T) / 2.6, uLightDir.y / 3.1) / max(nkFace, 0.05) * d;
+        float sunIn = nkRect(at + toSun, box + vec4(-0.004, -0.004, 0.004, 0.004), fw);
+        nkChajja = max(nkChajja, 0.9 * open * (1.0 - sunIn) * smoothstep(0.03, 0.2, nkFace));
+      }
+      // With the sun behind the wall no sunlight gets into the hole at all (a reveal facing
+      // sideways would otherwise catch it).
+      nkChajja = max(nkChajja, nkRevW * (1.0 - smoothstep(0.0, 0.1, nkFace)));
     }
     // At night lit rooms shine by themselves (the sun is gone).
     vec3 glow = mix(room, clothCol * 0.75, cloth) * lamp * (1.0 - shutter) * (1.0 - bar);
@@ -594,10 +639,10 @@ function facades(material: THREE.MeshLambertMaterial, night: { value: number }, 
       .replace('#include <common>', `#include <common>\nvarying vec3 vWin;\nuniform float uNight;\nuniform vec3 uLightDir;\nuniform vec3 uSkyTop;\nuniform vec3 uSkyHorizon;\nuniform float uSkyGain;\nuniform float uRain;\nuniform float uNkTime;\n${FACADE_PARS_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${BUILDING_PHOTO_GLSL}\ndiffuseColor.rgb *= 1.0 - 0.16 * uRain; // wet plaster\n${FACADE_GLSL}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += nkEmit;')
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${PLASTER_RELIEF_GLSL}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${PLASTER_RELIEF_GLSL}\nif (nkRevW > 0.0) normal = normalize(mix(normal, normalize((viewMatrix * vec4(nkRevN, 0.0)).xyz), nkRevW));`)
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= 1.0 - nkChajja;');
   };
-  material.customProgramCacheKey = () => 'nukkad-facades-16';
+  material.customProgramCacheKey = () => 'nukkad-facades-17';
 }
 
 function roads(material: THREE.MeshLambertMaterial, surfaces: SurfaceUniforms, weather: WeatherUniforms): void {
